@@ -140,7 +140,7 @@ final class DbLibrary: ObservableObject {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("DbLibrary", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dest = dir.appendingPathComponent(fileName)
+        var dest = dir.appendingPathComponent(fileName)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -261,6 +261,7 @@ final class DbLibrary: ObservableObject {
             let sql = """
                 SELECT category_type, category_name, video_count, cover_image
                 FROM index_categories WHERE category_type = ?
+                AND (video_count > 0 OR category_type IN ('actor_ranking', 'video_ranking'))
                 ORDER BY video_count DESC LIMIT 60 OFFSET \(offset)
                 """
             self.forEachRow(sql: sql, args: [type]) { stmt in
@@ -299,12 +300,30 @@ final class DbLibrary: ObservableObject {
             if !rows.isEmpty { return rows }
             let fallback = cols + " JOIN video_actress va ON va.vod_id = v.vod_id WHERE va.cate_id = ?" + tail
             return await run { self.queryVideos(sql: fallback, args: [category.name]) }
-        case "actor_ranking", "video_ranking":
-            let table = category.type == "actor_ranking" ? "actor_ranking" : "video_ranking"
-            let primary = cols + " JOIN \(table) r ON r.vod_id = v.vod_id WHERE r.cate_id = ?" + tail
+        case "actor_ranking":
+            let sel = """
+                SELECT DISTINCT v.vod_id, v.title, v.pic_url, v.m3u8_url, v.vod_remarks, v.vod_pubdate,
+                       v.vod_area, v.vod_year, v.vod_content, v.vod_play_from, v.vod_play_url,
+                       v.type_name, v.created_at FROM videos v
+                """
+            let primary = sel + """
+                 JOIN video_actress va ON va.vod_id = v.vod_id
+                 JOIN actresses a ON a.cate_id = va.cate_id
+                 JOIN actor_ranking r ON r.vod_id = '/actresses/' || a.name
+                """ + tail
+            let rows: [DbVideo] = await run { self.queryVideos(sql: primary, args: []) }
+            if !rows.isEmpty { return rows }
+            let fallback = sel + """
+                 JOIN video_actress va ON va.vod_id = v.vod_id
+                 JOIN actresses a ON a.cate_id = va.cate_id
+                 JOIN actor_ranking r ON r.vod_id = '/actresses/' || a.cate_id
+                """ + tail
+            return await run { self.queryVideos(sql: fallback, args: []) }
+        case "video_ranking":
+            let primary = cols + " JOIN video_ranking r ON r.vod_id = v.vod_id WHERE r.cate_id = ?" + tail
             let rows: [DbVideo] = await run { self.queryVideos(sql: primary, args: [category.name]) }
             if !rows.isEmpty { return rows }
-            let fallback = cols + " JOIN \(table) r ON r.vod_id = v.vod_id" + tail
+            let fallback = cols + " JOIN video_ranking r ON r.vod_id = v.vod_id" + tail
             return await run { self.queryVideos(sql: fallback, args: []) }
         default:
             return []
