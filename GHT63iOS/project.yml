@@ -30,8 +30,8 @@ targets:
       path: GHT63iOS/Info.plist
       properties:
         CFBundleDisplayName: 茶茶点播
-        CFBundleShortVersionString: 1.5.15
-        CFBundleVersion: "56"
+        CFBundleShortVersionString: 1.5.16
+        CFBundleVersion: "57"
         # 启动屏：没有它 iOS 会把 App 当老应用 letterbox（16 Pro Max 上只占半屏）
         UILaunchScreen: {}
         NSAppTransportSecurity:
@@ -48,4 +48,4 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: GHT63iOS/GHT63iOS-Bridging-Header.h
         # libtorrent 是 C++ 静态库，链接时要带 C++ 标准库（否则 std::logic_error 等符号找不到）
         # 并显式链 SystemConfiguration（XcodeGen 只把它放进 Embed，没放进链接阶段，_SCNetworkReachability* 会找不到）
-        OTHER_LDFLAGS: -lc++ -framework SystemConfiguration
+        OTHER_LDFLAGS: -lc++ -framework SystemConfiguration -lsqlite3
