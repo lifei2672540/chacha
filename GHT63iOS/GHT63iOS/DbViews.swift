@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - 数据库视频库 Tab（1.5.17 建，1.5.19 改上滑自动加载）
+// MARK: - 数据库视频库 Tab（1.5.17 建，1.5.20 改 VodGrid 同款末卡触发）
 //
 // 入口在第 8 个 Tab（tag 7，GlassTabBar 同款玻璃条）。
 // 结构照 TgHomeView / TgBrowseView：分类 → 视频网格 → 详情（现有 DetailView）→
@@ -197,15 +197,14 @@ struct DbHomeView: View {
                             DbCategoryCard(category: c)
                         }
                         .buttonStyle(.plain)
+                        .onAppear {
+                            if c.id == categories.last?.id && catHasMore {
+                                Task { await loadCategories(reset: false) }
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal)
-                if catHasMore {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .onAppear { Task { await loadCategories(reset: false) } }
-                }
             }
 
             Text("最新入库").font(.headline).foregroundColor(.white).padding(.horizontal)
@@ -218,15 +217,14 @@ struct DbHomeView: View {
                             DbPosterCard(video: v)
                         }
                         .buttonStyle(.plain)
+                        .onAppear {
+                            if v.id == latest.last?.id && latestHasMore {
+                                Task { await loadLatest(reset: false) }
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal)
-                if latestHasMore {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .onAppear { Task { await loadLatest(reset: false) } }
-                }
             }
         }
     }
@@ -245,15 +243,14 @@ struct DbHomeView: View {
                             DbPosterCard(video: v)
                         }
                         .buttonStyle(.plain)
+                        .onAppear {
+                            if v.id == results.last?.id && resultHasMore {
+                                Task { await runSearch(reset: false) }
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal)
-                if resultHasMore {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .onAppear { Task { await runSearch(reset: false) } }
-                }
             }
         }
     }
@@ -389,15 +386,14 @@ struct DbCategoryView: View {
                                 DbPosterCard(video: v)
                             }
                             .buttonStyle(.plain)
+                            .onAppear {
+                                if v.id == videos.last?.id && hasMore {
+                                    Task { await load(reset: false) }
+                                }
+                            }
                         }
                     }
                     .padding()
-                    if hasMore {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .onAppear { Task { await load(reset: false) } }
-                    }
                 }
             }
         }
