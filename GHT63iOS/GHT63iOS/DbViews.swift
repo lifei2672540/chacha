@@ -1,7 +1,8 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - 数据库视频库 Tab（1.5.16）
+// MARK: - 数据库视频库 Tab（1.5.17）
 //
 // 入口在第 8 个 Tab（tag 7，GlassTabBar 同款玻璃条）。
 // 结构照 TgHomeView / TgBrowseView：分类 → 视频网格 → 详情（现有 DetailView）→
@@ -48,6 +49,10 @@ struct DbHomeView: View {
         }
         .task {
             _ = await lib.restoreIfNeeded()
+            if let url = lib.pendingOpenURL {
+                lib.pendingOpenURL = nil
+                startImport(url)
+            }
             types = await lib.categoryTypes()
             if let first = types.first { selectedType = first }
             if lib.isOpen {
@@ -59,13 +64,31 @@ struct DbHomeView: View {
         .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 76) }
     }
 
+    /// 导入流程（选择器和“共享 → 茶茶点播”两条路共用）：拷文件 → 开库 → 刷新分类和最新。
+    private func startImport(_ url: URL) {
+        importing = true
+        importError = nil
+        Task {
+            do {
+                try await lib.importFile(from: url)
+                types = await lib.categoryTypes()
+                if let first = types.first { selectedType = first }
+                await loadCategories(reset: true)
+                await loadLatest(reset: true)
+            } catch {
+                importError = error.localizedDescription
+            }
+            importing = false
+        }
+    }
+
     // MARK: - 未导入
 
     private var importView: some View {
         VStack(spacing: 16) {
             Text("还没有导入数据库")
                 .font(.headline).foregroundColor(.white)
-            Text("在文件 App 里挑解压出来的 .db 文件（不是 .sql.gz，也不是 .db.gz）。文件会拷进 App 里，只读打开，原文件不动；库有 700 多 MB，拷过来要几秒。")
+            Text("在文件 App 里挑解压出来的 .db 文件（不是 .sql.gz，也不是 .db.gz）。文件会拷进 App 里，只读打开，原文件不动；库有 700 多 MB，拷过来要等一会儿。如果文件在 iCloud 云盘，先在文件 App 里下载到本机再选；也可以在文件 App 里长按 .db → 共享 → 茶茶点播，直接导进来。")
                 .font(.subheadline).foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
             if importing {
@@ -83,31 +106,14 @@ struct DbHomeView: View {
                 .multilineTextAlignment(.center)
         }
         .padding()
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [UTType(filenameExtension: "db") ?? .data,
-                                            UTType(filenameExtension: "sqlite") ?? .data],
-                      allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first {
-                    importing = true
-                    importError = nil
-                    Task {
-                        do {
-                            try await lib.importFile(from: url)
-                            types = await lib.categoryTypes()
-                            if let first = types.first { selectedType = first }
-                            await loadCategories(reset: true)
-                            await loadLatest(reset: true)
-                        } catch {
-                            importError = error.localizedDescription
-                        }
-                        importing = false
-                    }
-                }
-            case .failure(let error):
-                importError = error.localizedDescription
-            }
+        .sheet(isPresented: $showImporter) {
+            DbDocumentPicker(
+                onPick: { url in
+                    showImporter = false
+                    startImport(url)
+                },
+                onCancel: { showImporter = false }
+            )
         }
     }
 
@@ -444,4 +450,39 @@ struct DbDetailLoader: View {
     }
 }
 
-// MARK: - 文件选择器：用系统 .fileImporter（见 importView），不用自写 UIViewControllerRepresentable。
+// MARK: - 文件选择器（1.5.17）
+//
+// 1.5.16 用的系统 .fileImporter 在真机上点了文件没反应（选框不关、回调不走，
+// 文件已下载到本机也一样）。改成 UIDocumentPickerViewController 直包：
+// 代理方法里接选择结果，选完自己关 sheet。类型照旧只认 .db/.sqlite/.sqlite3。
+struct DbDocumentPicker: UIViewControllerRepresentable {
+    var onPick: (URL) -> Void
+    var onCancel: () -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let types: [UTType] = [UTType(filenameExtension: "db") ?? .data,
+                               UTType(filenameExtension: "sqlite") ?? .data,
+                               UTType(filenameExtension: "sqlite3") ?? .data]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: DbDocumentPicker
+        init(_ parent: DbDocumentPicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { parent.onPick(url) }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCancel()
+        }
+    }
+}
