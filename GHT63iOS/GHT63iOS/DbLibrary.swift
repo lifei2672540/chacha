@@ -1,0 +1,417 @@
+import Foundation
+import SQLite3
+import SwiftUI
+
+// MARK: - 数据库视频库（.db 直读版，1.5.16）
+//
+// 魔蚁频道配套库：SQLite 3.43.2、735.8 MB、UTF-8，9 张表、406.8 万行。
+//   videos 323,798 行：vod_id, title, pic_url, m3u8_url, vod_remarks,
+//     vod_pubdate, vod_area, vod_year, vod_content, vod_play_from,
+//     vod_play_url, type_name, created_at
+//   actresses 29,237 行：cate_id, name, avatar, created_at
+//   tags 1,229 行：tag_name, created_at
+//   index_categories 25,987 行：category_type, category_name, video_count,
+//     cover_image, output_dir, updated_at
+//     category_type 共 5 种：actor_ranking / actress / cate / tag / video_ranking
+//   video_actress 476,559 行：vod_id, cate_id
+//   video_category：vod_id, main_category
+//   video_tag：vod_id, tag_name
+//   video_ranking：vod_id, cate_id
+//   actor_ranking 37 行：vod_id, cate_id
+// 播放：m3u8_url 是 v.hersav.me 直链（用户浏览器实测可播，沙箱验过有效 HLS 清单）；
+//   vod_play_from 全是 whos.tv，vod_play_url 与 m3u8_url 同一地址，无磁力线路。
+//   封面 pic_url 同域名，/images/av/<hex>…。
+// 做法：.db 文件由用户在文件 App 里挑，拷进 Documents/DbLibrary，只读打开，
+//   不转格式、不解析 .sql 文本（.sql 的 GBK 编码问题也就不存在了）。
+//   iOS 自带 SQLite3，不引新依赖；链接失败时见 project.yml 的 -lsqlite3。
+
+struct DbVideo: Identifiable, Hashable {
+    var id: String { vodId }
+    var vodId: String
+    var title: String
+    var pic: String
+    var m3u8: String
+    var remarks: String
+    var pubdate: String
+    var area: String
+    var year: String
+    var content: String
+    var playFrom: String
+    var playUrl: String
+    var typeName: String
+    var createdAt: String
+
+    /// 转现有 VodGroup：单源单线单集“正片”，直接复用详情页 + 播放器（直连 .m3u8 不嗅探）。
+    func toGroup(actor: String = "", content: String? = nil) -> VodGroup {
+        let url = m3u8.isEmpty ? playUrl : m3u8
+        let ep = Episode(title: "正片", url: url)
+        let src = VodSource(sourceLabel: playFrom.isEmpty ? "数据库" : playFrom,
+                            remarks: remarks, actor: actor, director: "",
+                            lines: [PlayLine(lineIndex: 1, episodes: [ep], label: "")])
+        return VodGroup(name: title, pic: pic, typeName: typeName, year: year,
+                        content: content ?? self.content, sources: [src])
+    }
+}
+
+struct DbActress: Identifiable, Hashable {
+    var id: String { cateId }
+    var cateId: String
+    var name: String
+    var avatar: String
+    var createdAt: String
+}
+
+struct DbCategory: Identifiable, Hashable {
+    var id: String { type + "|" + name }
+    var type: String
+    var name: String
+    var count: Int
+    var cover: String
+
+    /// 分类类型中文名（index_categories.category_type 的 5 种值）。
+    var typeLabel: String {
+        switch type {
+        case "actress": return "演员"
+        case "cate": return "分类"
+        case "tag": return "标签"
+        case "actor_ranking": return "演员榜"
+        case "video_ranking": return "视频榜"
+        default: return type
+        }
+    }
+}
+
+enum DbLibraryError: LocalizedError {
+    case notDatabase
+    case noVideosTable
+    case copyFailed
+    case openFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .notDatabase: return "选的不是 .db 文件：请在文件 App 里挑解压出来的 .db（不是 .sql.gz 也不是 .db.gz）。"
+        case .noVideosTable: return "这个库里没有 videos 表，不是配套的数据库文件。"
+        case .copyFailed: return "拷文件失败：空间不够，或文件被别的 App 占着。"
+        case .openFailed: return "数据库打不开：文件可能损坏，重新下载一份再试。"
+        }
+    }
+}
+
+final class DbLibrary: ObservableObject {
+    static let shared = DbLibrary()
+
+    @Published private(set) var isOpen = false
+    @Published private(set) var dbName = ""
+    @Published private(set) var videoCount = 0
+
+    private var db: OpaquePointer?
+    private let queue = DispatchQueue(label: "com.ght63.db", qos: .userInitiated)
+    private let pathKey = "dbLibraryPath"
+    private let nameKey = "dbLibraryName"
+    private let pageSize = 30
+
+    private var dbPath: String? { UserDefaults.standard.string(forKey: pathKey) }
+
+    // MARK: - 打开 / 导入 / 删除
+
+    /// 启动时恢复上次导入的库（文件还在就直接打开）。调用方 await 它，
+    /// 再查分类/最新 —— 恢复是异步开库，不等它就查不到东西。
+    /// @Published 的改动走 MainActor：启动时是从 GHT63App.init 的 Task 里调的，不在主线程。
+    func restoreIfNeeded() async -> Bool {
+        guard let path = dbPath, FileManager.default.fileExists(atPath: path) else { return false }
+        if await openAsync(path: path) {
+            let name = UserDefaults.standard.string(forKey: nameKey) ?? (path as NSString).lastPathComponent
+            let count = await totalVideos()
+            await MainActor.run {
+                self.dbName = name
+                self.isOpen = true
+                self.videoCount = count
+            }
+            return true
+        }
+        return false
+    }
+
+    /// 从文件 App 挑 .db 拷进 Documents/DbLibrary，校验后打开。
+    func importFile(from url: URL) async throws {
+        let ext = url.pathExtension.lowercased()
+        guard ext == "db" || ext == "sqlite" || ext == "sqlite3" else { throw DbLibraryError.notDatabase }
+        let fileName = url.lastPathComponent
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("DbLibrary", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent(fileName)
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: url, to: dest)
+        } catch {
+            throw DbLibraryError.copyFailed
+        }
+        // 735 MB 的库不进 iCloud 备份，否则备份会被它撑满。
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dest.setResourceValues(values)
+        let opened = await openAsync(path: dest.path)
+        guard opened else { throw DbLibraryError.noVideosTable }
+        UserDefaults.standard.set(dest.path, forKey: pathKey)
+        UserDefaults.standard.set(fileName, forKey: nameKey)
+        let count = await totalVideos()
+        await MainActor.run {
+            self.dbName = fileName
+            self.isOpen = true
+            self.videoCount = count
+        }
+    }
+
+    /// 关库并删文件（删前不留残留，下次重新导入）。
+    func removeLibrary() {
+        queue.sync { closeLocked() }
+        if let path = dbPath {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        UserDefaults.standard.removeObject(forKey: pathKey)
+        UserDefaults.standard.removeObject(forKey: nameKey)
+        dbName = ""
+        videoCount = 0
+        isOpen = false
+    }
+
+    private func openAsync(path: String) async -> Bool {
+        await withCheckedContinuation { cont in
+            queue.async { cont.resume(returning: self.open(path: path)) }
+        }
+    }
+
+    /// 只读打开 + 校验 videos 表在不在。必须在 queue 上调。
+    private func open(path: String) -> Bool {
+        closeLocked()
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
+        guard rc == SQLITE_OK, let h = handle else {
+            if let h = handle { sqlite3_close(h) }
+            return false
+        }
+        db = h
+        let ok = scalarInt(sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='videos'") > 0
+        if !ok {
+            closeLocked()
+            return false
+        }
+        return true
+    }
+
+    private func closeLocked() {
+        if let h = db {
+            sqlite3_close(h)
+            db = nil
+        }
+    }
+
+    // MARK: - 查询（全部走 queue，不堵主线程）
+
+    func totalVideos() async -> Int {
+        await run { self.scalarInt(sql: "SELECT COUNT(*) FROM videos") }
+    }
+
+    func latestVideos(page: Int) async -> [DbVideo] {
+        let offset = max(0, page - 1) * pageSize
+        return await run {
+            self.queryVideos(sql: """
+                SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
+                       vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
+                       type_name, created_at FROM videos
+                ORDER BY created_at DESC LIMIT \(self.pageSize) OFFSET \(offset)
+                """, args: [])
+        }
+    }
+
+    /// 标题或编号搜（编号如 mvsd-546 也能直接搜到）。
+    func searchVideos(keyword: String, page: Int) async -> [DbVideo] {
+        let kw = escapeLike(keyword)
+        let offset = max(0, page - 1) * pageSize
+        return await run {
+            self.queryVideos(sql: """
+                SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
+                       vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
+                       type_name, created_at FROM videos
+                WHERE title LIKE ? ESCAPE '\\' OR vod_id LIKE ? ESCAPE '\\'
+                ORDER BY created_at DESC LIMIT \(self.pageSize) OFFSET \(offset)
+                """, args: ["%\(kw)%", "%\(kw)%"])
+        }
+    }
+
+    /// 分类类型（固定 5 种，按“演员 / 分类 / 标签 / 演员榜 / 视频榜”排，只返回库里有的）。
+    func categoryTypes() async -> [String] {
+        let order = ["actress", "cate", "tag", "actor_ranking", "video_ranking"]
+        let found: [String] = await run {
+            self.queryStrings(sql: "SELECT DISTINCT category_type FROM index_categories", args: [])
+        }
+        return order.filter { found.contains($0) }
+    }
+
+    /// 某类下的分类（按片数倒序，分页）。
+    func categories(type: String, page: Int) async -> [DbCategory] {
+        let offset = max(0, page - 1) * 60
+        return await run {
+            var out: [DbCategory] = []
+            let sql = """
+                SELECT category_type, category_name, video_count, cover_image
+                FROM index_categories WHERE category_type = ?
+                ORDER BY video_count DESC LIMIT 60 OFFSET \(offset)
+                """
+            self.forEachRow(sql: sql, args: [type]) { stmt in
+                out.append(DbCategory(type: self.text(stmt, 0), name: self.text(stmt, 1),
+                                      count: Int(sqlite3_column_int(stmt, 2)), cover: self.text(stmt, 3)))
+            }
+            return out
+        }
+    }
+
+    /// 分类点进去的视频。主查关联表，查不到再退到备用条件（库的关联值各处写法不一，空结果不直接判死刑）。
+    func videos(for category: DbCategory, page: Int) async -> [DbVideo] {
+        let offset = max(0, page - 1) * pageSize
+        let cols = """
+            SELECT v.vod_id, v.title, v.pic_url, v.m3u8_url, v.vod_remarks, v.vod_pubdate,
+                   v.vod_area, v.vod_year, v.vod_content, v.vod_play_from, v.vod_play_url,
+                   v.type_name, v.created_at FROM videos v
+            """
+        let tail = " ORDER BY v.created_at DESC LIMIT \(pageSize) OFFSET \(offset)"
+        switch category.type {
+        case "cate":
+            let primary = cols + " JOIN video_category vc ON vc.vod_id = v.vod_id WHERE vc.main_category = ?" + tail
+            let rows: [DbVideo] = await run { self.queryVideos(sql: primary, args: [category.name]) }
+            if !rows.isEmpty { return rows }
+            let fallback = cols + " WHERE v.type_name = ?" + tail
+            return await run { self.queryVideos(sql: fallback, args: [category.name]) }
+        case "tag":
+            let sql = cols + " JOIN video_tag vt ON vt.vod_id = v.vod_id WHERE vt.tag_name = ?" + tail
+            return await run { self.queryVideos(sql: sql, args: [category.name]) }
+        case "actress":
+            let primary = cols + """
+                 JOIN video_actress va ON va.vod_id = v.vod_id
+                 JOIN actresses a ON a.cate_id = va.cate_id WHERE a.name = ?
+                """ + tail
+            let rows: [DbVideo] = await run { self.queryVideos(sql: primary, args: [category.name]) }
+            if !rows.isEmpty { return rows }
+            let fallback = cols + " JOIN video_actress va ON va.vod_id = v.vod_id WHERE va.cate_id = ?" + tail
+            return await run { self.queryVideos(sql: fallback, args: [category.name]) }
+        case "actor_ranking", "video_ranking":
+            let table = category.type == "actor_ranking" ? "actor_ranking" : "video_ranking"
+            let primary = cols + " JOIN \(table) r ON r.vod_id = v.vod_id WHERE r.cate_id = ?" + tail
+            let rows: [DbVideo] = await run { self.queryVideos(sql: primary, args: [category.name]) }
+            if !rows.isEmpty { return rows }
+            let fallback = cols + " JOIN \(table) r ON r.vod_id = v.vod_id" + tail
+            return await run { self.queryVideos(sql: fallback, args: []) }
+        default:
+            return []
+        }
+    }
+
+    /// 某视频的演员（详情页用）。
+    func actresses(forVodId vodId: String) async -> [DbActress] {
+        await run {
+            var out: [DbActress] = []
+            let sql = """
+                SELECT a.cate_id, a.name, a.avatar, a.created_at FROM actresses a
+                JOIN video_actress va ON va.cate_id = a.cate_id WHERE va.vod_id = ?
+                """
+            self.forEachRow(sql: sql, args: [vodId]) { stmt in
+                out.append(DbActress(cateId: self.text(stmt, 0), name: self.text(stmt, 1),
+                                     avatar: self.text(stmt, 2), createdAt: self.text(stmt, 3)))
+            }
+            return out
+        }
+    }
+
+    /// 某视频的标签（详情页用）。
+    func tags(forVodId vodId: String) async -> [String] {
+        await run {
+            self.queryStrings(sql: "SELECT tag_name FROM video_tag WHERE vod_id = ?", args: [vodId])
+        }
+    }
+
+    /// 按编号取一条完整记录（详情页刷新用）。
+    func video(vodId: String) async -> DbVideo? {
+        await run {
+            self.queryVideos(sql: """
+                SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
+                       vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
+                       type_name, created_at FROM videos WHERE vod_id = ? LIMIT 1
+                """, args: [vodId]).first
+        }
+    }
+
+    /// 按标题精确取一条（最近观看续播用：RecentItem 只存了剧名）。
+    func video(byTitle title: String) async -> DbVideo? {
+        await run {
+            self.queryVideos(sql: """
+                SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
+                       vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
+                       type_name, created_at FROM videos WHERE title = ? LIMIT 1
+                """, args: [title]).first
+        }
+    }
+
+    // MARK: - 底层（全部在 queue 上跑，调用方不用管线程）
+
+    private func run<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { cont in
+            queue.async { cont.resume(returning: work()) }
+        }
+    }
+
+    private func escapeLike(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+    }
+
+    private func text(_ stmt: OpaquePointer?, _ col: Int32) -> String {
+        guard let p = sqlite3_column_text(stmt, col) else { return "" }
+        return String(cString: p)
+    }
+
+    private func scalarInt(sql: String) -> Int {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let s = stmt else { return 0 }
+        defer { sqlite3_finalize(s) }
+        guard sqlite3_step(s) == SQLITE_ROW else { return 0 }
+        return Int(sqlite3_column_int(s, 0))
+    }
+
+    private func queryStrings(sql: String, args: [String]) -> [String] {
+        var out: [String] = []
+        forEachRow(sql: sql, args: args) { stmt in out.append(text(stmt, 0)) }
+        return out
+    }
+
+    private func forEachRow(sql: String, args: [String], body: (OpaquePointer?) -> Void) {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let s = stmt else { return }
+        defer { sqlite3_finalize(s) }
+        for (i, a) in args.enumerated() {
+            sqlite3_bind_text(s, Int32(i + 1), a, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        }
+        while sqlite3_step(s) == SQLITE_ROW {
+            body(s)
+        }
+    }
+
+    /// 13 列固定顺序的视频行（见 latestVideos/searchVideos/videos(for:) 里的 SELECT）。
+    private func queryVideos(sql: String, args: [String]) -> [DbVideo] {
+        var out: [DbVideo] = []
+        forEachRow(sql: sql, args: args) { stmt in
+            out.append(DbVideo(
+                vodId: text(stmt, 0), title: text(stmt, 1), pic: text(stmt, 2),
+                m3u8: text(stmt, 3), remarks: text(stmt, 4), pubdate: text(stmt, 5),
+                area: text(stmt, 6), year: text(stmt, 7), content: text(stmt, 8),
+                playFrom: text(stmt, 9), playUrl: text(stmt, 10),
+                typeName: text(stmt, 11), createdAt: text(stmt, 12)))
+        }
+        return out
+    }
+}
