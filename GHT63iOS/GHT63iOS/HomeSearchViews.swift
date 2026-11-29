@@ -770,6 +770,11 @@ private struct RecentDetailLoader: View {
             }
         }
         .task {
+            // 数据库最近：库开着时先按剧名在库里找，CMS 搜不到它（TG/PY 同款思路）
+            if DbLibrary.shared.isOpen, let v = await DbLibrary.shared.video(byTitle: recent.drama) {
+                group = v.toGroup()
+                return
+            }
             // Telegram 最近：url 就是采集端流地址（以采集端地址开头），CMS 搜不到，
             // 直接拼单集组进详情页续播（TV 版按流地址记进度同款思路）
             if recent.url.hasPrefix(ApiClient.shared.tgBaseUrl) {
