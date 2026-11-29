@@ -271,8 +271,63 @@ final class DbLibrary: ObservableObject {
                 out.append(DbCategory(type: self.text(stmt, 0), name: self.text(stmt, 1),
                                       count: Int(sqlite3_column_int(stmt, 2)), cover: self.text(stmt, 3)))
             }
+            // 分类封面兜底：cover_image 为空，或指到已死的图床（imgcaches.cc 域名已注销，
+            // 全站分类封面都是这个域名），改用该分类下最新一部影片的封面。
+            for i in out.indices {
+                let c = out[i]
+                if c.cover.isEmpty || c.cover.contains("imgcaches.cc") {
+                    if let pic = self.firstPic(for: c) {
+                        out[i] = DbCategory(type: c.type, name: c.name, count: c.count, cover: pic)
+                    }
+                }
+            }
             return out
         }
+    }
+
+    /// 分类卡片封面兜底：取该分类下最新一部影片的 pic_url。查法与 videos(for:) 的主查一致，
+    /// 查不到再退到备用条件；返回空表示该分类下确实没有影片。
+    private func firstPic(for category: DbCategory) -> String? {
+        let cols = "SELECT v.pic_url FROM videos v"
+        let tail = " ORDER BY v.created_at DESC LIMIT 1"
+        var candidates: [(String, [String])] = []
+        switch category.type {
+        case "cate":
+            candidates = [
+                (cols + " JOIN video_category vc ON vc.vod_id = v.vod_id WHERE vc.main_category = ?" + tail, [category.name]),
+                (cols + " WHERE v.type_name = ?" + tail, [category.name]),
+            ]
+        case "tag":
+            candidates = [
+                (cols + " JOIN video_tag vt ON vt.vod_id = v.vod_id WHERE vt.tag_name = ?" + tail, [category.name]),
+            ]
+        case "actress":
+            candidates = [
+                (cols + " JOIN video_actress va ON va.vod_id = v.vod_id JOIN actresses a ON a.cate_id = va.cate_id WHERE a.name = ?" + tail, [category.name]),
+                (cols + " JOIN video_actress va ON va.vod_id = v.vod_id WHERE va.cate_id = ?" + tail, [category.name]),
+            ]
+        case "actor_ranking":
+            candidates = [
+                (cols + " JOIN video_actress va ON va.vod_id = v.vod_id JOIN actresses a ON a.cate_id = va.cate_id JOIN actor_ranking r ON r.vod_id = '/actresses/' || a.name" + tail, []),
+                (cols + " JOIN video_actress va ON va.vod_id = v.vod_id JOIN actresses a ON a.cate_id = va.cate_id JOIN actor_ranking r ON r.vod_id = '/actresses/' || a.cate_id" + tail, []),
+            ]
+        case "video_ranking":
+            candidates = [
+                (cols + " JOIN video_ranking r ON r.vod_id = v.vod_id WHERE r.cate_id = ?" + tail, [category.name]),
+                (cols + " JOIN video_ranking r ON r.vod_id = v.vod_id" + tail, []),
+            ]
+        default:
+            return nil
+        }
+        for (sql, args) in candidates {
+            var pic: String?
+            forEachRow(sql: sql, args: args) { stmt in
+                let s = self.text(stmt, 0)
+                if !s.isEmpty { pic = s }
+            }
+            if let pic = pic { return pic }
+        }
+        return nil
     }
 
     /// 分类点进去的视频。主查关联表，查不到再退到备用条件（库的关联值各处写法不一，空结果不直接判死刑）。
