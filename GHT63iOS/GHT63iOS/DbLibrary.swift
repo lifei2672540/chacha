@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 import SwiftUI
 
-// MARK: - 数据库视频库（.db 直读版，1.5.16）
+// MARK: - 数据库视频库（.db 直读版，1.5.17）
 //
 // 魔蚁频道配套库：SQLite 3.43.2、735.8 MB、UTF-8，9 张表、406.8 万行。
 //   videos 323,798 行：vod_id, title, pic_url, m3u8_url, vod_remarks,
@@ -109,6 +109,9 @@ final class DbLibrary: ObservableObject {
     private let pathKey = "dbLibraryPath"
     private let nameKey = "dbLibraryName"
     private let pageSize = 30
+
+    /// 文件 App 里“共享 → 茶茶点播”送来的 .db 地址（GHT63App.onOpenURL 存，DbHomeView 出现时取走导入）。
+    var pendingOpenURL: URL?
 
     private var dbPath: String? { UserDefaults.standard.string(forKey: pathKey) }
 
