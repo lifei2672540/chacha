@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - 数据库视频库 Tab（1.5.17）
+// MARK: - 数据库视频库 Tab（1.5.17 建，1.5.19 改上滑自动加载）
 //
 // 入口在第 8 个 Tab（tag 7，GlassTabBar 同款玻璃条）。
 // 结构照 TgHomeView / TgBrowseView：分类 → 视频网格 → 详情（现有 DetailView）→
@@ -201,9 +201,10 @@ struct DbHomeView: View {
                 }
                 .padding(.horizontal)
                 if catHasMore {
-                    Button(catLoading ? "加载中…" : "加载更多分类") { Task { await loadCategories(reset: false) } }
-                        .disabled(catLoading)
+                    ProgressView()
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .onAppear { Task { await loadCategories(reset: false) } }
                 }
             }
 
@@ -221,9 +222,10 @@ struct DbHomeView: View {
                 }
                 .padding(.horizontal)
                 if latestHasMore {
-                    Button(latestLoading ? "加载中…" : "加载更多") { Task { await loadLatest(reset: false) } }
-                        .disabled(latestLoading)
+                    ProgressView()
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .onAppear { Task { await loadLatest(reset: false) } }
                 }
             }
         }
@@ -247,9 +249,10 @@ struct DbHomeView: View {
                 }
                 .padding(.horizontal)
                 if resultHasMore {
-                    Button(searchLoading ? "加载中…" : "加载更多") { Task { await runSearch(reset: false) } }
-                        .disabled(searchLoading)
+                    ProgressView()
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .onAppear { Task { await runSearch(reset: false) } }
                 }
             }
         }
@@ -390,10 +393,10 @@ struct DbCategoryView: View {
                     }
                     .padding()
                     if hasMore {
-                        Button(loading ? "加载中…" : "加载更多") { Task { await load(reset: false) } }
-                            .disabled(loading)
+                        ProgressView()
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom)
+                            .padding(.vertical, 8)
+                            .onAppear { Task { await load(reset: false) } }
                     }
                 }
             }
