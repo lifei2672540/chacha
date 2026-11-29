@@ -13,6 +13,8 @@ struct GHT63App: App {
     init() {
         // 内嵌 Python 解释器（阶段 1：只验证能跑，版本号见设置页）
         PyRuntime.start()
+        // 数据库库：上次导入的 .db 在启动时恢复打开（最近观看续播要用它查剧名）
+        Task { _ = await DbLibrary.shared.restoreIfNeeded() }
         // 报错日志：未捕获异常 + 每次启动都记一笔（崩溃后重启能对上）
         ErrorLog.installExceptionHandler()
         ErrorLog.append("App 启动")
@@ -56,6 +58,11 @@ struct GHT63App: App {
                     .preferredColorScheme(.dark)
                     .tabItem { Label("磁力", systemImage: "magnet") }
                     .tag(6)
+                DbHomeView()
+                    .toolbar(.hidden, for: .tabBar)
+                    .preferredColorScheme(.dark)
+                    .tabItem { Label("数据库", systemImage: "cylinder.fill") }
+                    .tag(7)
             }
             .environmentObject(store)
             .environmentObject(tabNav)
@@ -79,7 +86,7 @@ struct GHT63App: App {
     }
 }
 
-/// 悬浮玻璃底栏：毛玻璃底 + 7 个入口，当前项红色高亮。
+/// 悬浮玻璃底栏：毛玻璃底 + 8 个入口，当前项红色高亮。
 private struct GlassTabBar: View {
     @Binding var selected: Int
     private let items = [
@@ -90,6 +97,7 @@ private struct GlassTabBar: View {
         ("设置", "gear"),
         ("海阔", "globe"),
         ("磁力", "magnet"),
+        ("数据库", "cylinder.fill"),
     ]
     var body: some View {
         HStack(spacing: 0) {
