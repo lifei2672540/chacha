@@ -82,6 +82,14 @@ struct GHT63App: App {
             }
             // 视频 App 惯用深色 + 红色强调，不再是默认白底 demo 样
             .tint(.red)
+            // 文件 App 里“共享 → 茶茶点播”送来的 .db：记下来、切到数据库 Tab，
+            // DbHomeView 出现时取走导入（1.5.17：选择器点文件没反应的另一条路）。
+            .onOpenURL { url in
+                let ext = url.pathExtension.lowercased()
+                guard ext == "db" || ext == "sqlite" || ext == "sqlite3" else { return }
+                DbLibrary.shared.pendingOpenURL = url
+                tabNav.selected = 7
+            }
         }
     }
 }
