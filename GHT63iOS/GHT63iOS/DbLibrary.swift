@@ -453,7 +453,7 @@ final class DbLibrary: ObservableObject {
     /// 某视频的演员（详情页用）。
     func actresses(forVodId vodId: String) async -> [DbActress] {
         if await run({ self.simpleSchema }) { return [] }
-        await run {
+        return await run {
             var out: [DbActress] = []
             let sql = """
                 SELECT a.cate_id, a.name, a.avatar, a.created_at FROM actresses a
@@ -470,7 +470,7 @@ final class DbLibrary: ObservableObject {
     /// 某视频的标签（详情页用）。
     func tags(forVodId vodId: String) async -> [String] {
         if await run({ self.simpleSchema }) { return [] }
-        await run {
+        return await run {
             self.queryStrings(sql: "SELECT tag_name FROM video_tag WHERE vod_id = ?", args: [vodId])
         }
     }
