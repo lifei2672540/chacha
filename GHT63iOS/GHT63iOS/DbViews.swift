@@ -88,7 +88,7 @@ struct DbHomeView: View {
         VStack(spacing: 16) {
             Text("还没有导入数据库")
                 .font(.headline).foregroundColor(.white)
-            Text("在文件 App 里挑解压出来的 .db 文件（不是 .sql.gz，也不是 .db.gz）。文件会拷进 App 里，只读打开，原文件不动；库有 700 多 MB，拷过来要等一会儿。如果文件在 iCloud 云盘，先在文件 App 里下载到本机再选；也可以在文件 App 里长按 .db → 共享 → 茶茶点播，直接导进来。")
+            Text("在文件 App 里挑解压出来的 .db 文件（不是 .sql.gz，也不是 .db.gz）。文件会拷进 App 里，只读打开，原文件不动；库有 700 多 MB，拷过来要等一会儿。如果文件在 iCloud 云盘，先在文件 App 里下载到本机再选；也可以在文件 App 里长按 .db → 共享 → 茶茶点播，直接导进来。单表库（只有 videos 一张表）也能导，分类按库里的类型来。")
                 .font(.subheadline).foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
             if importing {
@@ -101,7 +101,7 @@ struct DbHomeView: View {
                 Text(err).font(.caption).foregroundColor(.red)
                     .multilineTextAlignment(.center)
             }
-            Text("库从哪来：魔蚁频道置顶的配套数据库，.db.gz 解压后就是它。")
+            Text("库从哪来：魔蚁频道置顶的配套数据库，.db.gz 解压后就是它；单表库也支持。")
                 .font(.caption).foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
         }
