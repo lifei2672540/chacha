@@ -47,6 +47,17 @@ struct DbHomeView: View {
             .navigationTitle("数据库")
             .toolbarBackground(.visible, for: .navigationBar)
         }
+        // 选择器挂在最外层，不挂在“未导入”分支里（1.5.17 挂在分支里，
+        // 真机上点了“选择 .db 文件”没反应：选框不出来）。
+        .sheet(isPresented: $showImporter) {
+            DbDocumentPicker(
+                onPick: { url in
+                    showImporter = false
+                    startImport(url)
+                },
+                onCancel: { showImporter = false }
+            )
+        }
         .task {
             _ = await lib.restoreIfNeeded()
             if let url = lib.pendingOpenURL {
@@ -88,7 +99,7 @@ struct DbHomeView: View {
         VStack(spacing: 16) {
             Text("还没有导入数据库")
                 .font(.headline).foregroundColor(.white)
-            Text("在文件 App 里挑解压出来的 .db 文件（不是 .sql.gz，也不是 .db.gz）。文件会拷进 App 里，只读打开，原文件不动；库有 700 多 MB，拷过来要等一会儿。如果文件在 iCloud 云盘，先在文件 App 里下载到本机再选；也可以在文件 App 里长按 .db → 共享 → 茶茶点播，直接导进来。单表库（只有 videos 一张表）也能导，分类按库里的类型来。")
+            Text("在文件 App 里挑解压出来的 .db 文件（不是 .sql.gz，也不是 .db.gz）。文件会拷进 App 里，只读打开，原文件不动；库有 700 多 MB，拷过来要等一会儿，3.7 GB 的大库要等几分钟，拷的时候别切走。如果文件在 iCloud 云盘，先在文件 App 里下载到本机再选；如果文件在别的 App 收件箱里，先把它存到文件 App（我的 iPhone）再选，选框里看不到别的 App 收件箱。大文件请用“选择 .db 文件”直接挑，不要用分享，分享大文件可能拷不全。单表库（只有 videos 一张表）也能导，分类按库里的类型来。")
                 .font(.subheadline).foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
             if importing {
@@ -106,15 +117,6 @@ struct DbHomeView: View {
                 .multilineTextAlignment(.center)
         }
         .padding()
-        .sheet(isPresented: $showImporter) {
-            DbDocumentPicker(
-                onPick: { url in
-                    showImporter = false
-                    startImport(url)
-                },
-                onCancel: { showImporter = false }
-            )
-        }
     }
 
     // MARK: - 已导入
@@ -454,6 +456,8 @@ struct DbDetailLoader: View {
 // 1.5.16 用的系统 .fileImporter 在真机上点了文件没反应（选框不关、回调不走，
 // 文件已下载到本机也一样）。改成 UIDocumentPickerViewController 直包：
 // 代理方法里接选择结果，选完自己关 sheet。类型照旧只认 .db/.sqlite/.sqlite3。
+// 1.5.23：.sheet 从 importView 分支里挪到 NavigationStack 最外层
+// （分支里挂 sheet，真机上点了“选择 .db 文件”没反应：选框不出来）。
 struct DbDocumentPicker: UIViewControllerRepresentable {
     var onPick: (URL) -> Void
     var onCancel: () -> Void
