@@ -47,6 +47,13 @@ import SwiftUI
 //   单独查一次就是全表扫一遍，60 个分类要扫 60 遍，分类一直转圈。改成一次
 //   扫描出结果：按去后缀的分类名分组（type_name 是“分类名 /编号”，如“佬涩匹
 //   /1553”），封面直接取组里最大的 vod_pic。点进分类也按去后缀的名字匹配。
+// 1.5.28：分类能看了，但点开就报“播放地址为空”：vod_play_url 不是直链，
+//   是 MacCMS 集数格式“集名$地址”，多集再用 # 隔开（如“第1集$https://…#第2集
+//   $https://…”；单集也有“在线播放$https://…”）。之前是把整串原样当地址喂给
+//   播放器，URL(string:) 建不出来就报空。改成先拆 # 再拆第一个 $，拆成选集
+//   列表；没 $ 的直链照旧单集“正片”。封面同理：79 万行的 vod_pic 是相对路径
+//   的站标“/logo/www.jiuju.live.avif”，不是真封面，AsyncImage 载不出来；
+//   不是 http 开头的封面一律按空处理，不再白发请求。
 
 struct DbVideo: Identifiable, Hashable {
     var id: String { vodId }
@@ -64,13 +71,36 @@ struct DbVideo: Identifiable, Hashable {
     var typeName: String
     var createdAt: String
 
-    /// 转现有 VodGroup：单源单线单集“正片”，直接复用详情页 + 播放器（直连 .m3u8 不嗅探）。
+    /// 播放地址格式：MacCMS 集数串“集名$地址”，多集用 # 隔开（“第1集$https://…#第2集
+    /// $https://…”）；单集也可能是“在线播放$https://…”；直链则没有 $。
+    /// 拆成选集列表；拆不出有效地址时退回原样（播放器自己报错，别静默变空）。
+    static func parseEpisodes(from raw: String) -> [Episode] {
+        var out: [Episode] = []
+        for part in raw.split(separator: "#", omittingEmptySubsequences: true) {
+            let s = String(part)
+            if let dollar = s.firstIndex(of: "$") {
+                let label = String(s[..<dollar]).trimmingCharacters(in: .whitespaces)
+                let url = String(s[s.index(after: dollar)...]).trimmingCharacters(in: .whitespaces)
+                if !url.isEmpty { out.append(Episode(title: label.isEmpty ? "正片" : label, url: url)) }
+            } else if !s.isEmpty {
+                out.append(Episode(title: "正片", url: s))
+            }
+        }
+        return out
+    }
+
+    /// 封面：只有 http(s) 开头的才是真图；相对路径（如站标 /logo/…）AsyncImage
+    /// 载不出来，按空处理。
+    static func normalizedPic(_ s: String) -> String { s.hasPrefix("http") ? s : "" }
+
+    /// 转现有 VodGroup：直接复用详情页 + 播放器（直连 .m3u8 不嗅探）。
     func toGroup(actor: String = "", content: String? = nil) -> VodGroup {
-        let url = m3u8.isEmpty ? playUrl : m3u8
-        let ep = Episode(title: "正片", url: url)
+        let raw = m3u8.isEmpty ? playUrl : m3u8
+        let eps = Self.parseEpisodes(from: raw)
+        let episodes = eps.isEmpty ? [Episode(title: "正片", url: raw)] : eps
         let src = VodSource(sourceLabel: playFrom.isEmpty ? "数据库" : playFrom,
                             remarks: remarks, actor: actor, director: "",
-                            lines: [PlayLine(lineIndex: 1, episodes: [ep], label: "")])
+                            lines: [PlayLine(lineIndex: 1, episodes: episodes, label: "")])
         return VodGroup(name: title, pic: pic, typeName: typeName, year: year,
                         content: content ?? self.content, sources: [src])
     }
@@ -400,7 +430,7 @@ final class DbLibrary: ObservableObject {
                     FROM videos WHERE type_name != '' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 60 OFFSET \(offset)
                     """
                 self.forEachRow(sql: sql, args: []) { stmt in
-                    out.append(DbCategory(type: "cate", name: self.text(stmt, 0), count: Int(sqlite3_column_int(stmt, 1)), cover: self.text(stmt, 2)))
+                    out.append(DbCategory(type: "cate", name: self.text(stmt, 0), count: Int(sqlite3_column_int(stmt, 1)), cover: DbVideo.normalizedPic(self.text(stmt, 2))))
                 }
                 return out
             }
@@ -664,7 +694,7 @@ final class DbLibrary: ObservableObject {
         var out: [DbVideo] = []
         forEachRow(sql: sql, args: args) { stmt in
             out.append(DbVideo(
-                vodId: text(stmt, 0), title: text(stmt, 1), pic: text(stmt, 2),
+                vodId: text(stmt, 0), title: text(stmt, 1), pic: DbVideo.normalizedPic(text(stmt, 2)),
                 m3u8: text(stmt, 3), remarks: text(stmt, 4), pubdate: text(stmt, 5),
                 area: text(stmt, 6), year: text(stmt, 7), content: text(stmt, 8),
                 playFrom: text(stmt, 9), playUrl: text(stmt, 10),
