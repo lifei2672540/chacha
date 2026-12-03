@@ -38,6 +38,10 @@ import SwiftUI
 //   （1.5.23 的大小核对只比了收件箱那份和拷过来的那份，两边一样残就报不出来）。
 // 1.5.25：1.5.24 证实拷是拷全了（3.7 GB = 3.7 GB），但打开后是 0 张表，
 //   所以再查两样：拷过来的文件头是不是 SQLite 魔数、数据库自己报了什么错。
+// 1.5.26：1.5.25 拿到数据库自己的报错“unable to open database file”
+//   （文件头是对的，SQLite 却打不开这个文件）。改成三种打开方式轮着试：
+//   immutable=1（跳过文件锁和 WAL）、读写打开（让 SQLite 自己建 -shm、做恢复）、
+//   只读打开；先删掉上次残留的 -wal/-shm/-journal 边车文件。
 
 struct DbVideo: Identifiable, Hashable {
     var id: String { vodId }
@@ -208,6 +212,11 @@ final class DbLibrary: ObservableObject {
             try? FileManager.default.removeItem(at: dest)
             throw DbLibraryError.badHeader(size: destSize)
         }
+        // 删掉上次残留的 -wal/-shm/-journal 边车文件：旧的边车文件会干扰新拷进来的库
+        // （拷的时候只拷 .db，边车文件本来就不会跟着过来，留下的只能是旧的）。
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try? FileManager.default.removeItem(atPath: dest.path + suffix)
+        }
         // 735 MB 的库不进 iCloud 备份，否则备份会被它撑满。
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -250,11 +259,21 @@ final class DbLibrary: ObservableObject {
         }
     }
 
-    /// 只读打开 + 校验 videos 表在不在，并识别是不是单表库。必须在 queue 上调。
+    /// 打开 + 校验 videos 表在不在，并识别是不是单表库。必须在 queue 上调。
     /// 先在新句柄上校验完再换进来：校验失败时当前已开的库原样不动
     /// （之前是先关旧库再校验，导入失败会把旧库的句柄关了，界面还显示已开，
     /// 分类点开就是空的；删了重导才能恢复）。
+    /// 三种打开方式轮着试：immutable=1（拷进来的文件不会再变，跳过文件锁和 WAL，
+    /// 专治“unable to open database file”）、读写打开（让 SQLite 自己建 -shm、
+    /// 做必要的恢复）、只读打开（原来的方式，失败时带回表数和数据库报错）。
     private func open(path: String) -> DbOpenResult {
+        let immutableURI = "file://" + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path) + "?immutable=1"
+        if let h = openHandleWithVideos(name: immutableURI, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI) {
+            return installOpenHandle(h)
+        }
+        if let h = openHandleWithVideos(name: path, flags: SQLITE_OPEN_READWRITE) {
+            return installOpenHandle(h)
+        }
         var handle: OpaquePointer?
         let rc = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
         guard rc == SQLITE_OK, let h = handle else {
@@ -268,6 +287,27 @@ final class DbLibrary: ObservableObject {
             sqlite3_close(h)
             return .noVideosTable(tableCount: tableCount, dbError: err)
         }
+        return installOpenHandle(h)
+    }
+
+    /// 打开并确认有 videos 表：成功返回句柄（调用方负责装上），失败关句柄返回 nil。
+    private func openHandleWithVideos(name: String, flags: Int32) -> OpaquePointer? {
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(name, &handle, flags, nil)
+        guard rc == SQLITE_OK, let h = handle else {
+            if let h = handle { sqlite3_close(h) }
+            return nil
+        }
+        let hasVideos = scalarInt(h, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='videos'") > 0
+        guard hasVideos else {
+            sqlite3_close(h)
+            return nil
+        }
+        return h
+    }
+
+    /// 句柄已确认有 videos 表：识别是不是单表库，关旧库，装上新句柄。
+    private func installOpenHandle(_ h: OpaquePointer) -> DbOpenResult {
         let isSimple = scalarInt(h, sql: "SELECT COUNT(*) FROM pragma_table_info('videos') WHERE name='title'") == 0
         closeLocked()
         db = h
