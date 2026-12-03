@@ -36,6 +36,8 @@ import SwiftUI
 //   不再把拷残的文件错报成“没有 videos 表”。
 // 1.5.24：“没有 videos 表”的报错里写明源文件多大、拷过来多大、共几张表
 //   （1.5.23 的大小核对只比了收件箱那份和拷过来的那份，两边一样残就报不出来）。
+// 1.5.25：1.5.24 证实拷是拷全了（3.7 GB = 3.7 GB），但打开后是 0 张表，
+//   所以再查两样：拷过来的文件头是不是 SQLite 魔数、数据库自己报了什么错。
 
 struct DbVideo: Identifiable, Hashable {
     var id: String { vodId }
@@ -95,7 +97,8 @@ struct DbCategory: Identifiable, Hashable {
 
 enum DbLibraryError: LocalizedError {
     case notDatabase
-    case noVideosTable(source: Int64, dest: Int64, tables: Int)
+    case badHeader(size: Int64)
+    case noVideosTable(source: Int64, dest: Int64, tables: Int, dbError: String)
     case copyFailed
     case copyIncomplete(source: Int64, dest: Int64)
     case openFailed
@@ -103,8 +106,11 @@ enum DbLibraryError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notDatabase: return "选的不是 .db 文件：请在文件 App 里挑解压出来的 .db（不是 .sql.gz 也不是 .db.gz）。"
-        case .noVideosTable(let source, let dest, let tables):
-            return "这个库里没有 videos 表（源文件 \(DbLibraryError.gb(source))，拷过来 \(DbLibraryError.gb(dest))，共 \(tables) 张表），不是配套的数据库文件。"
+        case .badHeader(let size):
+            return "拷过来的文件不是数据库文件（\(DbLibraryError.gb(size))），请用“选择 .db 文件”直接挑，不要用分享。"
+        case .noVideosTable(let source, let dest, let tables, let dbError):
+            let err = dbError.isEmpty ? "" : "；数据库报错：\(dbError)"
+            return "这个库里没有 videos 表（源文件 \(DbLibraryError.gb(source))，拷过来 \(DbLibraryError.gb(dest))，共 \(tables) 张表\(err)），不是配套的数据库文件。"
         case .copyFailed: return "拷文件失败：空间不够，或文件被别的 App 占着。"
         case .copyIncomplete(let source, let dest):
             return "文件没拷全：源文件 \(DbLibraryError.gb(source))，拷过来只有 \(DbLibraryError.gb(dest))。请重新导入一次；大文件建议用“选择 .db 文件”直接挑，不要用分享。"
@@ -140,7 +146,7 @@ final class DbLibrary: ObservableObject {
     private var dbPath: String? { UserDefaults.standard.string(forKey: pathKey) }
 
     /// 打开结果：打不开和无表是两种错，导入时分开报（之前都报成“没有 videos 表”）。
-    private enum DbOpenResult: Equatable { case ok, openFailed, noVideosTable(tableCount: Int) }
+    private enum DbOpenResult: Equatable { case ok, openFailed, noVideosTable(tableCount: Int, dbError: String) }
 
     // MARK: - 打开 / 导入 / 删除
 
@@ -190,6 +196,18 @@ final class DbLibrary: ObservableObject {
             try? FileManager.default.removeItem(at: dest)
             throw DbLibraryError.copyIncomplete(source: Int64(sourceSize), dest: destSize)
         }
+        // 文件头校验：SQLite 文件前 16 字节必须是 "SQLite format 3" 魔数；
+        // 拷过来的文件要是连文件头都不对，说明分享只传了个空壳，直接报“不是数据库文件”。
+        let headerOK: Bool = {
+            guard let fh = try? FileHandle(forReadingFrom: dest) else { return false }
+            defer { try? fh.close() }
+            guard let data = try? fh.read(upToCount: 16), data.count == 16 else { return false }
+            return data == Data("SQLite format 3\0".utf8)
+        }()
+        guard headerOK else {
+            try? FileManager.default.removeItem(at: dest)
+            throw DbLibraryError.badHeader(size: destSize)
+        }
         // 735 MB 的库不进 iCloud 备份，否则备份会被它撑满。
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -199,9 +217,9 @@ final class DbLibrary: ObservableObject {
         case .openFailed:
             try? FileManager.default.removeItem(at: dest)
             throw DbLibraryError.openFailed
-        case .noVideosTable(let tableCount):
+        case .noVideosTable(let tableCount, let dbError):
             try? FileManager.default.removeItem(at: dest)
-            throw DbLibraryError.noVideosTable(source: Int64(sourceSize), dest: destSize, tables: tableCount)
+            throw DbLibraryError.noVideosTable(source: Int64(sourceSize), dest: destSize, tables: tableCount, dbError: dbError)
         }
         UserDefaults.standard.set(dest.path, forKey: pathKey)
         UserDefaults.standard.set(fileName, forKey: nameKey)
@@ -246,8 +264,9 @@ final class DbLibrary: ObservableObject {
         let hasVideos = scalarInt(h, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='videos'") > 0
         guard hasVideos else {
             let tableCount = scalarInt(h, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table'")
+            let err = sqliteError(h)
             sqlite3_close(h)
-            return .noVideosTable(tableCount: tableCount)
+            return .noVideosTable(tableCount: tableCount, dbError: err)
         }
         let isSimple = scalarInt(h, sql: "SELECT COUNT(*) FROM pragma_table_info('videos') WHERE name='title'") == 0
         closeLocked()
@@ -559,6 +578,12 @@ final class DbLibrary: ObservableObject {
     private func scalarInt(sql: String) -> Int { scalarInt(db, sql: sql) }
 
     /// 在指定句柄上跑单值查询（open() 校验新库时用，不动当前 db）。
+    private func sqliteError(_ handle: OpaquePointer?) -> String {
+        guard let handle = handle, let c = sqlite3_errmsg(handle) else { return "" }
+        let s = String(cString: c)
+        return s == "not an error" ? "" : s
+    }
+
     private func scalarInt(_ handle: OpaquePointer?, sql: String) -> Int {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let s = stmt else { return 0 }
