@@ -34,6 +34,8 @@ import SwiftUI
 //   （之前失败会把旧库的句柄关了，界面还显示已开，分类点开就是空的）；
 //   ② 拷完核对源文件和拷过来的文件大小，不一致就报“没拷全”并删掉残片，
 //   不再把拷残的文件错报成“没有 videos 表”。
+// 1.5.24：“没有 videos 表”的报错里写明源文件多大、拷过来多大、共几张表
+//   （1.5.23 的大小核对只比了收件箱那份和拷过来的那份，两边一样残就报不出来）。
 
 struct DbVideo: Identifiable, Hashable {
     var id: String { vodId }
@@ -93,7 +95,7 @@ struct DbCategory: Identifiable, Hashable {
 
 enum DbLibraryError: LocalizedError {
     case notDatabase
-    case noVideosTable
+    case noVideosTable(source: Int64, dest: Int64, tables: Int)
     case copyFailed
     case copyIncomplete(source: Int64, dest: Int64)
     case openFailed
@@ -101,7 +103,8 @@ enum DbLibraryError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notDatabase: return "选的不是 .db 文件：请在文件 App 里挑解压出来的 .db（不是 .sql.gz 也不是 .db.gz）。"
-        case .noVideosTable: return "这个库里没有 videos 表，不是配套的数据库文件。"
+        case .noVideosTable(let source, let dest, let tables):
+            return "这个库里没有 videos 表（源文件 \(DbLibraryError.gb(source))，拷过来 \(DbLibraryError.gb(dest))，共 \(tables) 张表），不是配套的数据库文件。"
         case .copyFailed: return "拷文件失败：空间不够，或文件被别的 App 占着。"
         case .copyIncomplete(let source, let dest):
             return "文件没拷全：源文件 \(DbLibraryError.gb(source))，拷过来只有 \(DbLibraryError.gb(dest))。请重新导入一次；大文件建议用“选择 .db 文件”直接挑，不要用分享。"
@@ -111,7 +114,8 @@ enum DbLibraryError: LocalizedError {
 
     /// 字节数写成 GB（1 位小数），报错里给用户看。
     static func gb(_ bytes: Int64) -> String {
-        String(format: "%.1f GB", Double(bytes) / 1_000_000_000.0)
+        guard bytes >= 0 else { return "未知" }
+        return String(format: "%.1f GB", Double(bytes) / 1_000_000_000.0)
     }
 }
 
@@ -136,7 +140,7 @@ final class DbLibrary: ObservableObject {
     private var dbPath: String? { UserDefaults.standard.string(forKey: pathKey) }
 
     /// 打开结果：打不开和无表是两种错，导入时分开报（之前都报成“没有 videos 表”）。
-    private enum DbOpenResult { case ok, openFailed, noVideosTable }
+    private enum DbOpenResult: Equatable { case ok, openFailed, noVideosTable(tableCount: Int) }
 
     // MARK: - 打开 / 导入 / 删除
 
@@ -195,9 +199,9 @@ final class DbLibrary: ObservableObject {
         case .openFailed:
             try? FileManager.default.removeItem(at: dest)
             throw DbLibraryError.openFailed
-        case .noVideosTable:
+        case .noVideosTable(let tableCount):
             try? FileManager.default.removeItem(at: dest)
-            throw DbLibraryError.noVideosTable
+            throw DbLibraryError.noVideosTable(source: Int64(sourceSize), dest: destSize, tables: tableCount)
         }
         UserDefaults.standard.set(dest.path, forKey: pathKey)
         UserDefaults.standard.set(fileName, forKey: nameKey)
@@ -241,8 +245,9 @@ final class DbLibrary: ObservableObject {
         }
         let hasVideos = scalarInt(h, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='videos'") > 0
         guard hasVideos else {
+            let tableCount = scalarInt(h, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table'")
             sqlite3_close(h)
-            return .noVideosTable
+            return .noVideosTable(tableCount: tableCount)
         }
         let isSimple = scalarInt(h, sql: "SELECT COUNT(*) FROM pragma_table_info('videos') WHERE name='title'") == 0
         closeLocked()
