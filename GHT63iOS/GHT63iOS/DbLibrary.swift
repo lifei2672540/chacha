@@ -18,6 +18,12 @@ import SwiftUI
 //   video_tag：vod_id, tag_name
 //   video_ranking：vod_id, cate_id
 //   actor_ranking 37 行：vod_id, cate_id
+//
+// 单表库（全球丽影库那种）：只有 videos 一张表，6 列——
+//   vod_id, vod_name, vod_pic, vod_remarks, type_name, vod_play_url
+//   （vod_play_url 是直链 .m3u8，无集数格式；无 title/pic_url/m3u8_url/created_at）。
+//   识别：videos 表没有 title 列即按单表走；分类按 type_name 去重，最新按 rowid 倒序，
+//   演员/标签无表直接返回空。
 // 播放：m3u8_url 是 v.hersav.me 直链（用户浏览器实测可播，沙箱验过有效 HLS 清单）；
 //   vod_play_from 全是 whos.tv，vod_play_url 与 m3u8_url 同一地址，无磁力线路。
 //   封面 pic_url 同域名，/images/av/<hex>…。
@@ -105,6 +111,8 @@ final class DbLibrary: ObservableObject {
     @Published private(set) var videoCount = 0
 
     private var db: OpaquePointer?
+    /// 单表库标记（只在 queue 上读写）：videos 表没有 title 列即为单表。
+    private var simpleSchema = false
     private let queue = DispatchQueue(label: "com.ght63.db", qos: .userInitiated)
     private let pathKey = "dbLibraryPath"
     private let nameKey = "dbLibraryName"
@@ -115,6 +123,9 @@ final class DbLibrary: ObservableObject {
 
     private var dbPath: String? { UserDefaults.standard.string(forKey: pathKey) }
 
+    /// 打开结果：打不开和无表是两种错，导入时分开报（之前都报成“没有 videos 表”）。
+    private enum DbOpenResult { case ok, openFailed, noVideosTable }
+
     // MARK: - 打开 / 导入 / 删除
 
     /// 启动时恢复上次导入的库（文件还在就直接打开）。调用方 await 它，
@@ -122,7 +133,7 @@ final class DbLibrary: ObservableObject {
     /// @Published 的改动走 MainActor：启动时是从 GHT63App.init 的 Task 里调的，不在主线程。
     func restoreIfNeeded() async -> Bool {
         guard let path = dbPath, FileManager.default.fileExists(atPath: path) else { return false }
-        if await openAsync(path: path) {
+        if await openAsync(path: path) == .ok {
             let name = UserDefaults.standard.string(forKey: nameKey) ?? (path as NSString).lastPathComponent
             let count = await totalVideos()
             await MainActor.run {
@@ -158,8 +169,11 @@ final class DbLibrary: ObservableObject {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? dest.setResourceValues(values)
-        let opened = await openAsync(path: dest.path)
-        guard opened else { throw DbLibraryError.noVideosTable }
+        switch await openAsync(path: dest.path) {
+        case .ok: break
+        case .openFailed: throw DbLibraryError.openFailed
+        case .noVideosTable: throw DbLibraryError.noVideosTable
+        }
         UserDefaults.standard.set(dest.path, forKey: pathKey)
         UserDefaults.standard.set(fileName, forKey: nameKey)
         let count = await totalVideos()
@@ -183,28 +197,29 @@ final class DbLibrary: ObservableObject {
         isOpen = false
     }
 
-    private func openAsync(path: String) async -> Bool {
+    private func openAsync(path: String) async -> DbOpenResult {
         await withCheckedContinuation { cont in
             queue.async { cont.resume(returning: self.open(path: path)) }
         }
     }
 
-    /// 只读打开 + 校验 videos 表在不在。必须在 queue 上调。
-    private func open(path: String) -> Bool {
+    /// 只读打开 + 校验 videos 表在不在，并识别是不是单表库。必须在 queue 上调。
+    private func open(path: String) -> DbOpenResult {
         closeLocked()
         var handle: OpaquePointer?
         let rc = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
         guard rc == SQLITE_OK, let h = handle else {
             if let h = handle { sqlite3_close(h) }
-            return false
+            return .openFailed
         }
         db = h
-        let ok = scalarInt(sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='videos'") > 0
-        if !ok {
+        let hasVideos = scalarInt(sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='videos'") > 0
+        if !hasVideos {
             closeLocked()
-            return false
+            return .noVideosTable
         }
-        return true
+        simpleSchema = scalarInt(sql: "SELECT COUNT(*) FROM pragma_table_info('videos') WHERE name='title'") == 0
+        return .ok
     }
 
     private func closeLocked() {
@@ -212,6 +227,14 @@ final class DbLibrary: ObservableObject {
             sqlite3_close(h)
             db = nil
         }
+        simpleSchema = false
+    }
+
+    /// 单表库 6 列映射成 queryVideos 要的 13 列固定顺序（alias 为 nil 时不写表别名）：
+    /// 标题=vod_name，封面=vod_pic，播放地址=m3u8=vod_play_url（直链），其余空。
+    private func simpleCols(alias: String? = nil) -> String {
+        let p = alias.map { $0 + "." } ?? ""
+        return "SELECT \(p)vod_id, \(p)vod_name, \(p)vod_pic, \(p)vod_play_url, \(p)vod_remarks, '', '', '', '', '', \(p)vod_play_url, \(p)type_name, ''"
     }
 
     // MARK: - 查询（全部走 queue，不堵主线程）
@@ -223,7 +246,10 @@ final class DbLibrary: ObservableObject {
     func latestVideos(page: Int) async -> [DbVideo] {
         let offset = max(0, page - 1) * pageSize
         return await run {
-            self.queryVideos(sql: """
+            if self.simpleSchema {
+                return self.queryVideos(sql: self.simpleCols() + " FROM videos ORDER BY rowid DESC LIMIT \(self.pageSize) OFFSET \(offset)", args: [])
+            }
+            return self.queryVideos(sql: """
                 SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
                        vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
                        type_name, created_at FROM videos
@@ -237,7 +263,10 @@ final class DbLibrary: ObservableObject {
         let kw = escapeLike(keyword)
         let offset = max(0, page - 1) * pageSize
         return await run {
-            self.queryVideos(sql: """
+            if self.simpleSchema {
+                return self.queryVideos(sql: self.simpleCols() + " FROM videos WHERE vod_name LIKE ? ESCAPE '\\' OR vod_id LIKE ? ESCAPE '\\' ORDER BY rowid DESC LIMIT \(self.pageSize) OFFSET \(offset)", args: ["%\(kw)%", "%\(kw)%"])
+            }
+            return self.queryVideos(sql: """
                 SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
                        vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
                        type_name, created_at FROM videos
@@ -249,6 +278,7 @@ final class DbLibrary: ObservableObject {
 
     /// 分类类型（固定 5 种，按“演员 / 分类 / 标签 / 演员榜 / 视频榜”排，只返回库里有的）。
     func categoryTypes() async -> [String] {
+        if await run({ self.simpleSchema }) { return ["cate"] }
         let order = ["actress", "cate", "tag", "actor_ranking", "video_ranking"]
         let found: [String] = await run {
             self.queryStrings(sql: "SELECT DISTINCT category_type FROM index_categories", args: [])
@@ -256,8 +286,24 @@ final class DbLibrary: ObservableObject {
         return order.filter { found.contains($0) }
     }
 
-    /// 某类下的分类（按片数倒序，分页）。
+    /// 某类下的分类（按片数倒序，分页）。单表库：分类就是 type_name 去重。
     func categories(type: String, page: Int) async -> [DbCategory] {
+        if await run({ self.simpleSchema }) {
+            guard type == "cate" else { return [] }
+            let offset = max(0, page - 1) * 60
+            return await run {
+                var out: [DbCategory] = []
+                self.forEachRow(sql: "SELECT type_name, COUNT(*) FROM videos WHERE type_name != '' GROUP BY type_name ORDER BY COUNT(*) DESC LIMIT 60 OFFSET \(offset)", args: []) { stmt in
+                    out.append(DbCategory(type: "cate", name: self.text(stmt, 0), count: Int(sqlite3_column_int(stmt, 1)), cover: ""))
+                }
+                for i in out.indices {
+                    if let pic = self.firstPic(for: out[i]) {
+                        out[i] = DbCategory(type: out[i].type, name: out[i].name, count: out[i].count, cover: pic)
+                    }
+                }
+                return out
+            }
+        }
         let offset = max(0, page - 1) * 60
         return await run {
             var out: [DbCategory] = []
@@ -288,6 +334,15 @@ final class DbLibrary: ObservableObject {
     /// 分类卡片封面兜底：取该分类下最新一部影片的 pic_url。查法与 videos(for:) 的主查一致，
     /// 查不到再退到备用条件；返回空表示该分类下确实没有影片。
     private func firstPic(for category: DbCategory) -> String? {
+        if simpleSchema {
+            guard category.type == "cate" else { return nil }
+            var pic: String?
+            forEachRow(sql: "SELECT vod_pic FROM videos WHERE type_name = ? ORDER BY rowid DESC LIMIT 1", args: [category.name]) { stmt in
+                let s = self.text(stmt, 0)
+                if !s.isEmpty { pic = s }
+            }
+            return pic
+        }
         let cols = "SELECT v.pic_url FROM videos v"
         let tail = " ORDER BY v.created_at DESC LIMIT 1"
         var candidates: [(String, [String])] = []
@@ -332,6 +387,13 @@ final class DbLibrary: ObservableObject {
 
     /// 分类点进去的视频。主查关联表，查不到再退到备用条件（库的关联值各处写法不一，空结果不直接判死刑）。
     func videos(for category: DbCategory, page: Int) async -> [DbVideo] {
+        if await run({ self.simpleSchema }) {
+            guard category.type == "cate" else { return [] }
+            let offset = max(0, page - 1) * pageSize
+            return await run {
+                self.queryVideos(sql: self.simpleCols(alias: "v") + " FROM videos v WHERE v.type_name = ? ORDER BY v.rowid DESC LIMIT \(self.pageSize) OFFSET \(offset)", args: [category.name])
+            }
+        }
         let offset = max(0, page - 1) * pageSize
         let cols = """
             SELECT v.vod_id, v.title, v.pic_url, v.m3u8_url, v.vod_remarks, v.vod_pubdate,
@@ -390,6 +452,7 @@ final class DbLibrary: ObservableObject {
 
     /// 某视频的演员（详情页用）。
     func actresses(forVodId vodId: String) async -> [DbActress] {
+        if await run({ self.simpleSchema }) { return [] }
         await run {
             var out: [DbActress] = []
             let sql = """
@@ -406,6 +469,7 @@ final class DbLibrary: ObservableObject {
 
     /// 某视频的标签（详情页用）。
     func tags(forVodId vodId: String) async -> [String] {
+        if await run({ self.simpleSchema }) { return [] }
         await run {
             self.queryStrings(sql: "SELECT tag_name FROM video_tag WHERE vod_id = ?", args: [vodId])
         }
@@ -414,7 +478,10 @@ final class DbLibrary: ObservableObject {
     /// 按编号取一条完整记录（详情页刷新用）。
     func video(vodId: String) async -> DbVideo? {
         await run {
-            self.queryVideos(sql: """
+            if self.simpleSchema {
+                return self.queryVideos(sql: self.simpleCols() + " FROM videos WHERE vod_id = ? LIMIT 1", args: [vodId]).first
+            }
+            return self.queryVideos(sql: """
                 SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
                        vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
                        type_name, created_at FROM videos WHERE vod_id = ? LIMIT 1
@@ -425,7 +492,10 @@ final class DbLibrary: ObservableObject {
     /// 按标题精确取一条（最近观看续播用：RecentItem 只存了剧名）。
     func video(byTitle title: String) async -> DbVideo? {
         await run {
-            self.queryVideos(sql: """
+            if self.simpleSchema {
+                return self.queryVideos(sql: self.simpleCols() + " FROM videos WHERE vod_name = ? LIMIT 1", args: [title]).first
+            }
+            return self.queryVideos(sql: """
                 SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
                        vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
                        type_name, created_at FROM videos WHERE title = ? LIMIT 1
