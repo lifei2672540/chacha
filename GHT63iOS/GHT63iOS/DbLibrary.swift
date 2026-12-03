@@ -42,6 +42,11 @@ import SwiftUI
 //   （文件头是对的，SQLite 却打不开这个文件）。改成三种打开方式轮着试：
 //   immutable=1（跳过文件锁和 WAL）、读写打开（让 SQLite 自己建 -shm、做恢复）、
 //   只读打开；先删掉上次残留的 -wal/-shm/-journal 边车文件。
+// 1.5.27：新库能导了，但分类一直出不来：单表库的分类查询原来是先 GROUP BY，
+//   再给每个分类单独查一次 firstPic；8,309,612 行、type_name 上没有索引，
+//   单独查一次就是全表扫一遍，60 个分类要扫 60 遍，分类一直转圈。改成一次
+//   扫描出结果：按去后缀的分类名分组（type_name 是“分类名 /编号”，如“佬涩匹
+//   /1553”），封面直接取组里最大的 vod_pic。点进分类也按去后缀的名字匹配。
 
 struct DbVideo: Identifiable, Hashable {
     var id: String { vodId }
@@ -386,13 +391,16 @@ final class DbLibrary: ObservableObject {
             let offset = max(0, page - 1) * 60
             return await run {
                 var out: [DbCategory] = []
-                self.forEachRow(sql: "SELECT type_name, COUNT(*) FROM videos WHERE type_name != '' GROUP BY type_name ORDER BY COUNT(*) DESC LIMIT 60 OFFSET \(offset)", args: []) { stmt in
-                    out.append(DbCategory(type: "cate", name: self.text(stmt, 0), count: Int(sqlite3_column_int(stmt, 1)), cover: ""))
-                }
-                for i in out.indices {
-                    if let pic = self.firstPic(for: out[i]) {
-                        out[i] = DbCategory(type: out[i].type, name: out[i].name, count: out[i].count, cover: pic)
-                    }
+                // 一次扫描出结果：按去后缀的分类名分组，封面取组里最大的 vod_pic。
+                // 不再每个分类单独查 firstPic（type_name 上没有索引，单独查一次
+                // 就是全表扫一遍，60 个分类要扫 60 遍，分类一直出不来）。
+                let sql = """
+                    SELECT CASE WHEN instr(type_name, ' /') > 0 THEN substr(type_name, 1, instr(type_name, ' /') - 1) ELSE type_name END,
+                           COUNT(*), MAX(vod_pic)
+                    FROM videos WHERE type_name != '' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 60 OFFSET \(offset)
+                    """
+                self.forEachRow(sql: sql, args: []) { stmt in
+                    out.append(DbCategory(type: "cate", name: self.text(stmt, 0), count: Int(sqlite3_column_int(stmt, 1)), cover: self.text(stmt, 2)))
                 }
                 return out
             }
@@ -484,7 +492,8 @@ final class DbLibrary: ObservableObject {
             guard category.type == "cate" else { return [] }
             let offset = max(0, page - 1) * pageSize
             return await run {
-                self.queryVideos(sql: self.simpleCols(alias: "v") + " FROM videos v WHERE v.type_name = ? ORDER BY v.rowid DESC LIMIT \(self.pageSize) OFFSET \(offset)", args: [category.name])
+                // 按去后缀的分类名匹配（和 categories() 里的分组是同一套算法）。
+                self.queryVideos(sql: self.simpleCols(alias: "v") + " FROM videos v WHERE (CASE WHEN instr(v.type_name, ' /') > 0 THEN substr(v.type_name, 1, instr(v.type_name, ' /') - 1) ELSE v.type_name END) = ? ORDER BY v.rowid DESC LIMIT \(self.pageSize) OFFSET \(offset)", args: [category.name])
             }
         }
         let offset = max(0, page - 1) * pageSize
