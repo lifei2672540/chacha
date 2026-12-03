@@ -21,7 +21,7 @@ import SwiftUI
 //
 // 单表库（全球丽影库那种）：只有 videos 一张表，6 列——
 //   vod_id, vod_name, vod_pic, vod_remarks, type_name, vod_play_url
-//   （vod_play_url 是直链 .m3u8，无集数格式；无 title/pic_url/m3u8_url/created_at）。
+//   （vod_play_url 是 MacCMS 集数格式“集名$地址”，见 1.5.28；无 title/pic_url/m3u8_url/created_at）。
 //   识别：videos 表没有 title 列即按单表走；分类按 type_name 去重，最新按 rowid 倒序，
 //   演员/标签无表直接返回空。
 // 播放：m3u8_url 是 v.hersav.me 直链（用户浏览器实测可播，沙箱验过有效 HLS 清单）；
@@ -54,6 +54,13 @@ import SwiftUI
 //   列表；没 $ 的直链照旧单集“正片”。封面同理：79 万行的 vod_pic 是相对路径
 //   的站标“/logo/www.jiuju.live.avif”，不是真封面，AsyncImage 载不出来；
 //   不是 http 开头的封面一律按空处理，不再白发请求。
+// 1.5.29：地址拆对了，但 939,580 行（约 11%）的播放地址走 v-proxy.imgcaches.cc，
+//   这个域名已注销，解析不到真服务器，直连和代理都通不了，播不了；详情页又只有
+//   一条线路，没得换。改成同名找替补源：详情页按 vod_name 精确找别的记录（编号
+//   不同），每条记录变成一条线路（源1/源2…），播放器“线路”里能切源；整条线路的
+//   地址全是死域名就在前面标“失效”。只在当前片有死地址时才查替补（片名上有索引
+//   idx_name，精确查是索引查找；活片不查，不浪费）；替补里能播的排在前面，失败
+//   自动换线时先试能播的。
 
 struct DbVideo: Identifiable, Hashable {
     var id: String { vodId }
@@ -93,14 +100,49 @@ struct DbVideo: Identifiable, Hashable {
     /// 载不出来，按空处理。
     static func normalizedPic(_ s: String) -> String { s.hasPrefix("http") ? s : "" }
 
-    /// 转现有 VodGroup：直接复用详情页 + 播放器（直连 .m3u8 不嗅探）。
-    func toGroup(actor: String = "", content: String? = nil) -> VodGroup {
+    /// 已知死域名：imgcaches.cc（2026-11-29 起解析不到真服务器；新库 939,580 行
+    /// 的播放地址走这个域名，直连和代理都通不了）。只认域名，不测连通性（测了也慢）。
+    static func isDeadURL(_ url: String) -> Bool {
+        guard let host = URL(string: url)?.host?.lowercased() else { return false }
+        return host == "imgcaches.cc" || host.hasSuffix(".imgcaches.cc")
+    }
+
+    /// 本条记录的选集地址（拆完的；拆不出就原样当单集“正片”，和 toGroup 的退路一致）。
+    private var episodes: [Episode] {
         let raw = m3u8.isEmpty ? playUrl : m3u8
         let eps = Self.parseEpisodes(from: raw)
-        let episodes = eps.isEmpty ? [Episode(title: "正片", url: raw)] : eps
+        return eps.isEmpty ? [Episode(title: "正片", url: raw)] : eps
+    }
+
+    /// 全部选集地址都落在死域名上（这条记录播不了）。
+    var allPlayURLsDead: Bool { !episodes.isEmpty && episodes.allSatisfy { Self.isDeadURL($0.url) } }
+
+    /// 任一选集地址是死域名（需要找同名替补源）。
+    var needsAlternates: Bool { episodes.contains { Self.isDeadURL($0.url) } }
+
+    /// 线路名：能播的叫“源N”，整条线路都播不了的在前面标“失效”（“失效 源N”，一眼能认）。
+    private static func lineLabel(for eps: [Episode], index: Int) -> String {
+        let dead = !eps.isEmpty && eps.allSatisfy { isDeadURL($0.url) }
+        return (dead ? "失效 " : "") + "源\(index)"
+    }
+
+    /// 转现有 VodGroup：直接复用详情页 + 播放器（直连 .m3u8 不嗅探）。
+    /// alternates 是同名别的记录（vod_id 不同），每条变成一条线路，播放器“线路”里
+    /// 能切源；能播的替补排在前面，失败自动换线时先试能播的。
+    func toGroup(actor: String = "", content: String? = nil, alternates: [DbVideo] = []) -> VodGroup {
+        var lines: [PlayLine] = [PlayLine(lineIndex: 1, episodes: episodes, label: Self.lineLabel(for: episodes, index: 1))]
+        let sortedAlts = alternates.sorted { a, b in
+            let aDead = a.allPlayURLsDead, bDead = b.allPlayURLsDead
+            if aDead == bDead { return false }
+            return !aDead
+        }
+        for (i, alt) in sortedAlts.enumerated() {
+            let eps = alt.episodes
+            lines.append(PlayLine(lineIndex: i + 2, episodes: eps, label: Self.lineLabel(for: eps, index: i + 2)))
+        }
         let src = VodSource(sourceLabel: playFrom.isEmpty ? "数据库" : playFrom,
                             remarks: remarks, actor: actor, director: "",
-                            lines: [PlayLine(lineIndex: 1, episodes: episodes, label: "")])
+                            lines: lines)
         return VodGroup(name: title, pic: pic, typeName: typeName, year: year,
                         content: content ?? self.content, sources: [src])
     }
@@ -632,6 +674,21 @@ final class DbLibrary: ObservableObject {
                        vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
                        type_name, created_at FROM videos WHERE title = ? LIMIT 1
                 """, args: [title]).first
+        }
+    }
+
+    /// 同名别的记录（替补源）：片名精确相等、编号不同。片名上有索引 idx_name，
+    /// 精确查是索引查找，不扫全表。详情页只在当前片有死地址时才调（见 needsAlternates）。
+    func alternates(forName name: String, excluding vodId: String, limit: Int = 8) async -> [DbVideo] {
+        await run {
+            if self.simpleSchema {
+                return self.queryVideos(sql: self.simpleCols() + " FROM videos WHERE vod_name = ? AND vod_id != ? ORDER BY rowid DESC LIMIT \(limit)", args: [name, vodId])
+            }
+            return self.queryVideos(sql: """
+                SELECT vod_id, title, pic_url, m3u8_url, vod_remarks, vod_pubdate,
+                       vod_area, vod_year, vod_content, vod_play_from, vod_play_url,
+                       type_name, created_at FROM videos WHERE title = ? AND vod_id != ? ORDER BY created_at DESC LIMIT \(limit)
+                """, args: [name, vodId])
         }
     }
 
