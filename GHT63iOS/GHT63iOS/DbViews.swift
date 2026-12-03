@@ -448,6 +448,15 @@ struct DbDetailLoader: View {
             content += "\n标签：" + tags.joined(separator: " ")
         }
         group = vod.toGroup(actor: actor, content: content.isEmpty ? nil : content)
+        // 当前片有死地址才找同名替补源：替补按片名精确查（有索引 idx_name），每条
+        // 记录变成一条线路，播放器“线路”里能切源；查不到也不影响主片。后台查，不堵
+        // 详情页；查到就重建 group（当前选中的还是第 1 条线路，不会跳）。
+        if vod.needsAlternates {
+            let alts = await DbLibrary.shared.alternates(forName: vod.title, excluding: vod.vodId)
+            if !alts.isEmpty {
+                group = vod.toGroup(actor: actor, content: content.isEmpty ? nil : content, alternates: alts)
+            }
+        }
     }
 }
 
