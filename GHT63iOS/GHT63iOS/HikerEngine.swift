@@ -409,6 +409,82 @@ struct HikerStore {
         return true
     }
 
+    /// 从文件批量导入规则（1.5.30）：每个文件可以是单条规则 JSON、规则数组（一次多条），
+    /// 或合集地址列表（{"rules": [...]} 或 [...]，逐条去网上抓，和粘贴地址一样）。
+    /// 返回（加上的条数，失败的文件数）。文件用安全作用域读，读完即放。
+    static func addFiles(_ fileURLs: [URL]) async -> (added: Int, failed: Int) {
+        var added = 0
+        var failed = 0
+        for fileURL in fileURLs {
+            let name = fileURL.lastPathComponent
+            guard fileURL.startAccessingSecurityScopedResource() else { failed += 1; continue }
+            defer { fileURL.stopAccessingSecurityScopedResource() }
+            guard let data = try? Data(contentsOf: fileURL),
+                  var text = String(data: data, encoding: .utf8), !text.isEmpty else {
+                failed += 1
+                continue
+            }
+            if text.hasPrefix("\u{FEFF}") { text = String(text.dropFirst()) }
+            let before = added
+            if let urls = Self.indexURLs(from: text), !urls.isEmpty {
+                for sub in urls { added += await Self.addOne(url: sub) }
+            } else if let dicts = Self.ruleDicts(from: text), !dicts.isEmpty {
+                for dict in dicts {
+                    if Self.addRuleDict(dict, fileName: name) { added += 1 }
+                }
+            } else if Self.addOneText(text, url: Self.baseURL(from: text, fileName: name)) {
+                added += 1
+            }
+            if added == before { failed += 1 }
+        }
+        return (added, failed)
+    }
+
+    /// 规则数组解析：[...] 里每项都是一条规则 JSON；不是数组或元素不是字典返回 nil。
+    private static func ruleDicts(from text: String) -> [[String: Any]]? {
+        guard let data = text.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return nil }
+        let dicts = arr.compactMap { $0 as? [String: Any] }
+        return dicts.isEmpty ? nil : dicts
+    }
+
+    /// 把一条规则字典存进列表（文件导入用）；不是规则 JSON 返回 false。
+    private static func addRuleDict(_ dict: [String: Any], fileName: String) -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let text = String(data: data, encoding: .utf8), !text.isEmpty else { return false }
+        return Self.addOneText(text, url: Self.baseURL(from: dict, fileName: fileName))
+    }
+
+    /// 文件导入的规则没有网址：从规则自己的 search_url / class_url 里找第一个 http(s)
+    /// 绝对地址，取它的 scheme+host 当 MY_URL 与 Referer 的根；找不到就用文件名兜底。
+    private static func baseURL(from dict: [String: Any], fileName: String) -> String {
+        for key in ["search_url", "class_url"] {
+            if let s = dict[key] as? String {
+                for part in s.components(separatedBy: "&") {
+                    let p = part.trimmingCharacters(in: .whitespaces)
+                    if let u = URL(string: p), let scheme = u.scheme, let host = u.host,
+                       (scheme == "http" || scheme == "https") {
+                        return "\(scheme)://\(host)/"
+                    }
+                }
+            }
+        }
+        if let host = dict["host"] as? String, !host.isEmpty {
+            let h = host.hasPrefix("http") ? host : "https://\(host)"
+            if let u = URL(string: h), u.host != nil {
+                return h.hasSuffix("/") ? h : h + "/"
+            }
+        }
+        return fileName
+    }
+
+    /// 单条规则文本的根地址（先解析成字典再找根地址；解析失败用文件名兜底）。
+    private static func baseURL(from text: String, fileName: String) -> String {
+        guard let data = text.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return fileName }
+        return Self.baseURL(from: dict, fileName: fileName)
+    }
+
     static func remove(id: String) {
         var rules = all()
         rules.removeAll { $0.id == id }
