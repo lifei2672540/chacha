@@ -421,8 +421,11 @@ struct HikerStore {
         var failed = 0
         for fileURL in fileURLs {
             let name = fileURL.lastPathComponent
-            guard fileURL.startAccessingSecurityScopedResource() else { failed += 1; continue }
-            defer { fileURL.stopAccessingSecurityScopedResource() }
+            // 安全作用域只对选择器给的原址文件才需要；分享送来的收件箱副本不是安全作用域，
+            // startAccessing 会返回 false——不能因此拒收（1.5.32 的教训：分享导入全被这行拦了，
+            // 文件根本没读就报“不是规则 JSON”）。数据库那边就是这么写的：只记返回值，读文件照常进行。
+            let scoped = fileURL.startAccessingSecurityScopedResource()
+            defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: fileURL),
                   var text = String(data: data, encoding: .utf8), !text.isEmpty else {
                 failed += 1
