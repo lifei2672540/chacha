@@ -352,7 +352,7 @@ struct SettingsView: View {
                         set: { liveManager.isEnabled = $0 }
                     ))
                     if liveManager.authorizationDenied {
-                        Text("系统灵动岛被关了：去“设置 → 网速灵动岛 → 灵动岛”里打开。")
+                        Text("系统灵动岛被关了：去“设置 → 网速灵动岛 → 实时活动”里打开。")
                             .font(.caption).foregroundColor(.red)
                     }
                     Picker("刷新间隔", selection: Binding(
@@ -366,6 +366,25 @@ struct SettingsView: View {
                         get: { liveManager.showUpload },
                         set: { liveManager.showUpload = $0 }
                     ))
+                }
+                Section(header: Text("灵动岛状态")) {
+                    HStack {
+                        Text("系统授权")
+                        Spacer()
+                        Text(liveManager.isAuthorized ? "已开" : "已关")
+                            .foregroundColor(liveManager.isAuthorized ? .secondary : .red)
+                    }
+                    HStack {
+                        Text("当前状态")
+                        Spacer()
+                        Text(liveManager.activityStateText).foregroundColor(.secondary)
+                    }
+                    if !liveManager.lastErrorText.isEmpty {
+                        Text(liveManager.lastErrorText).font(.caption).foregroundColor(.red)
+                    }
+                    Button("重新启动灵动岛") {
+                        liveManager.restartNow()
+                    }
                 }
                 Section(header: Text("后台保活")) {
                     Toggle("静音音频保活", isOn: $keepAliveOn)
@@ -387,6 +406,7 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear { liveManager.refreshStatus() }
         }
     }
 

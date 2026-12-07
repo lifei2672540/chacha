@@ -18,6 +18,8 @@ final class LiveActivityManager: ObservableObject {
     static let shared = LiveActivityManager()
 
     @Published var authorizationDenied = false  // 系统级被拒（用户在设置里关了灵动岛）
+    @Published var activityStateText = "未启动"  // 灵动岛当前状态（设置页显示用）
+    @Published var lastErrorText = ""          // 最近一次启动失败的原因
 
     // 设置项（UserDefaults 存，默认全开）
     var isEnabled: Bool {
@@ -46,6 +48,11 @@ final class LiveActivityManager: ObservableObject {
             UserDefaults.standard.set(newValue, forKey: "netspeed.updateInterval")
             objectWillChange.send()
         }
+    }
+
+    /// 系统灵动岛授权是否打开（设置 → App → 实时活动）
+    var isAuthorized: Bool {
+        ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
     /// 只显示下行（false）还是上下行都显示（true）
@@ -106,12 +113,15 @@ final class LiveActivityManager: ObservableObject {
         let auth = ActivityAuthorizationInfo()
         guard auth.areActivitiesEnabled else {
             authorizationDenied = true
+            activityStateText = "系统已拒绝"
             return
         }
         authorizationDenied = false
         // App 重启后系统里可能还挂着上一次启动的 Activity：直接接管，不要重复开
         if let existing = Activity<SpeedActivityAttributes>.activities.first(where: { $0.activityState == .active }) {
             activity = existing
+            activityStateText = "进行中"
+            lastErrorText = ""
             return
         }
         // 防止残留的旧 Activity 叠加
@@ -125,14 +135,45 @@ final class LiveActivityManager: ObservableObject {
                 attributes: SpeedActivityAttributes(),
                 contentState: lastState,
                 pushType: nil)
+            activityStateText = "进行中"
+            lastErrorText = ""
         } catch {
+            activityStateText = "启动失败"
+            lastErrorText = "\(error)"
             print("灵动岛启动失败：\(error)")
         }
+    }
+
+    /// 设置页“重新启动灵动岛”按钮用：丢掉本地引用，重新走启动流程。
+    func restartNow() {
+        activity = nil
+        lastErrorText = ""
+        startIfNeeded()
+        refreshStatus()
+    }
+
+    /// 把当前真实状态同步到设置页的显示文字（设置页打开时调一次）。
+    func refreshStatus() {
+        if Activity<SpeedActivityAttributes>.activities.contains(where: { $0.activityState == .active }) {
+            activityStateText = "进行中"
+            lastErrorText = ""
+            return
+        }
+        if !ActivityAuthorizationInfo().areActivitiesEnabled {
+            activityStateText = "系统已拒绝"
+            return
+        }
+        if !lastErrorText.isEmpty {
+            activityStateText = "启动失败"
+            return
+        }
+        activityStateText = "未启动"
     }
 
     func stop() {
         guard let activity = activity else { return }
         self.activity = nil
+        activityStateText = "已关闭"
         let state = lastState
         Task {
             await activity.end(using: state, dismissalPolicy: .immediate)
