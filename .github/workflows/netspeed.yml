@@ -1,0 +1,44 @@
+name: Build NetSpeed IPA
+on:
+  push:
+    paths:
+      - 'NetSpeediOS/**'
+      - '.github/workflows/netspeed.yml'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: NetSpeediOS
+        run: xcodegen generate
+      - name: Probe generated project wiring
+        working-directory: NetSpeediOS
+        run: |
+          echo "--- Widget extension refs in pbxproj ---"
+          grep -n "NetSpeedWidget" NetSpeediOS.xcodeproj/project.pbxproj | head -20 || echo "NO WIDGET REF"
+          echo "--- Embed App Extensions phase ---"
+          grep -n "Embed App Extensions" NetSpeediOS.xcodeproj/project.pbxproj || echo "NO EMBED EXTENSIONS PHASE"
+          echo "--- UIBackgroundModes / NSSupportsLiveActivities (Info.plist, XcodeGen 合并 properties 后写回) ---"
+          grep -n "UIBackgroundModes" -A 2 NetSpeediOS/Info.plist || echo "NO BACKGROUND MODES"
+          grep -n "NSSupportsLiveActivities" NetSpeediOS/Info.plist || echo "NO LIVE ACTIVITIES KEY"
+          echo "--- NSExtension (Widget Info.plist) ---"
+          grep -n "NSExtensionPointIdentifier" -A 1 NetSpeedWidget/Info.plist || echo "NO EXTENSION POINT"
+      - name: Archive (unsigned, for AltStore self-signing)
+        working-directory: NetSpeediOS
+        run: |
+          xcodebuild -project NetSpeediOS.xcodeproj -scheme NetSpeediOS -sdk iphoneos -configuration Release archive -archivePath build/NetSpeediOS.xcarchive CODE_SIGNING_ALLOWED=NO
+      - name: Package IPA
+        working-directory: NetSpeediOS
+        run: |
+          mkdir -p Payload
+          cp -r build/NetSpeediOS.xcarchive/Products/Applications/NetSpeediOS.app Payload/
+          zip -r NetSpeediOS-unsigned.ipa Payload
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetSpeed-unsigned-ipa
+          path: NetSpeediOS/NetSpeediOS-unsigned.ipa
