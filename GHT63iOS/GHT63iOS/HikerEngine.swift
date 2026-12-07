@@ -328,6 +328,10 @@ final class HikerEngine {
 struct HikerStore {
     private static let key = "hikerRules"
 
+    /// 文件 App 里“共享 → 茶茶点播”送来的 .json（1.5.32）：记下来，
+    /// 切到海阔 Tab 后 HikerHomeView 出现时取走导入。
+    static var pendingOpenURL: URL?
+
     static func all() -> [HikerRule] {
         guard let data = UserDefaults.standard.data(forKey: key),
               let rules = try? JSONDecoder().decode([HikerRule].self, from: data) else { return [] }
