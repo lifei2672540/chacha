@@ -1,0 +1,56 @@
+name: NetSpeediOS
+targets:
+  NetSpeediOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: NetSpeediOS
+    # 灵动岛小组件扩展：XcodeGen 会自动把它嵌进主 App 的 PlugIns，
+    # 并生成 Embed App Extensions 阶段（构建后用 pbxproj 里的
+    # "Embed App Extensions" 核对）。
+    dependencies:
+      - target: NetSpeedWidget
+    info:
+      path: NetSpeediOS/Info.plist
+      properties:
+        CFBundleDisplayName: 网速灵动岛
+        CFBundleShortVersionString: 1.0.0
+        CFBundleVersion: "1"
+        # 启动屏：没有它 iOS 会把 App 当老应用 letterbox（16 Pro Max 上只占半屏）
+        UILaunchScreen: {}
+        # 灵动岛总开关：没有它 Activity.request 会直接失败
+        NSSupportsLiveActivities: true
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        # 静音音频后台保活：没有它 App 退后台几十秒就被挂起，灵动岛数字不动
+        UIBackgroundModes:
+          - audio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lifly.netspeed
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+  NetSpeedWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: NetSpeedWidget
+    info:
+      path: NetSpeedWidget/Info.plist
+      properties:
+        CFBundleDisplayName: 网速灵动岛
+        CFBundleShortVersionString: 1.0.0
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NetSpeedWidgetBundle
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lifly.netspeed.NetSpeedWidget
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
