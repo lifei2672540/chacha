@@ -1,5 +1,6 @@
 import Foundation
 import JavaScriptCore
+import WebKit
 
 /// 海阔规则 v1：规则 JSON 只当数据，脚本在 JSContext 里跑。
 /// MY_URL：首页取规则地址；分类有 fyclass/fypage 占位就替换，没占位才拼 `##分类`（直接拼会让脚本切到 fyclass、分类丢了）；search/detail 用各自模板与条目地址。
@@ -320,7 +321,139 @@ final class HikerEngine {
             task.cancel()
             ErrorLog.append("海阔取页失败 \(url.host ?? "?")：\(failReason)")
         }
+        if out.isEmpty || Self.looksLikeGatePage(out) {
+            // 直接取页失败、或只拿到验证页时，改走浏览器取页（跑页面脚本过验证）。
+            let rendered = self.browserFetch(urlString: urlString, headers: headers, rule: rule)
+            if !rendered.isEmpty {
+                ErrorLog.append("海阔改走浏览器取页 \(url.host ?? "?")")
+                return rendered
+            }
+        }
         return out
+    }
+
+    /// 小验证页判断：页面很小（< 4KB）且带验证/年龄门字样。正常列表页几十 KB，不会误判。
+    private static func looksLikeGatePage(_ html: String) -> Bool {
+        guard html.count < 4096 else { return false }
+        let lower = html.lowercased()
+        for marker in ["age-gate", "age_gate", "验证", "人机验证", "just a moment", "attention required", "verify you are human", "cf-challenge", "challenge-platform"] {
+            if lower.contains(marker) { return true }
+        }
+        return false
+    }
+
+    /// 浏览器取页：直接取页拿不到内容时，用隐藏 WKWebView 加载页面（跑页面脚本、过年龄确认），
+    /// 取回页面 HTML；同时把浏览器拿到的 Cookie 同步回共享 Cookie 仓库，后续直接取页也能带上。
+    /// 本函数跑在海阔串行队列上（不在主线程），用信号量等主线程的浏览器跑完，最多等 25 秒。
+    private func browserFetch(urlString: String, headers: [String: String], rule: HikerRule) -> String {
+        guard URL(string: urlString) != nil else { return "" }
+        var result = ""
+        let sem = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { sem.signal(); return }
+            var fetcher: HikerBrowserFetcher?
+            fetcher = HikerBrowserFetcher(urlString: urlString, headers: headers,
+                                          userAgent: rule.ua.isEmpty ? nil : rule.ua) { [weak self] html in
+                result = html
+                if let f = fetcher { self?.browserFetchers.removeAll { $0 === f } }
+                sem.signal()
+            }
+            if let f = fetcher {
+                self.browserFetchers.append(f)
+                f.start()
+            } else {
+                sem.signal()
+            }
+        }
+        _ = sem.wait(timeout: .now() + 25)
+        return result
+    }
+
+    /// 正在跑的浏览器取页器（持有引用，跑完才释放；否则 WKWebView 会中途释放）。
+    private var browserFetchers: [HikerBrowserFetcher] = []
+}
+
+/// 隐藏浏览器取页器（1.5.34）：WKWebView 不挂到任何界面也能加载页面、跑脚本。
+/// 流程：加载完成等 3.5 秒 → 点一次年龄确认（按按钮文字找，找不到就跳过）→ 再等 2 秒取页面 HTML；
+/// 整体 22 秒超时；取完把 Cookie 同步回共享仓库。
+private final class HikerBrowserFetcher: NSObject, WKNavigationDelegate {
+    private let urlString: String
+    private let headers: [String: String]
+    private let userAgent: String?
+    private var completion: ((String) -> Void)?
+    private var webView: WKWebView?
+    private var extractWork: DispatchWorkItem?
+    private var finished = false
+
+    init(urlString: String, headers: [String: String], userAgent: String?, completion: @escaping (String) -> Void) {
+        self.urlString = urlString
+        self.headers = headers
+        self.userAgent = userAgent
+        self.completion = completion
+        super.init()
+    }
+
+    func start() {
+        guard let url = URL(string: urlString) else { finish(""); return }
+        let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        if let ua = userAgent { webView.customUserAgent = ua }
+        webView.navigationDelegate = self
+        self.webView = webView
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
+        webView.load(request)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 22) { [weak self] in
+            self?.finish("")
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // 每次加载完成都重新约取页面：点确认后若发生跳转，以最后一次为准。
+        scheduleExtract()
+    }
+
+    private func scheduleExtract() {
+        extractWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.extractNow()
+        }
+        extractWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
+    }
+
+    private func extractNow() {
+        guard let webView = webView else { finish(""); return }
+        // 先点一次年龄确认（如果有）：按按钮文字/标识找，找不到就直接取页面。
+        let clickJS = "(function(){var pats=[/已满\\s*18/,/年满18/,/我已满/,/进入网站/,/确认进入/,/over 18/i,/i am over/i,/i am 18/i,/enter/i];var els=document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]');for(var i=0;i<els.length;i++){var t=((els[i].innerText||els[i].value||'')+' '+(els[i].id||'')+' '+(els[i].className||'')).trim();if(!t)continue;for(var j=0;j<pats.length;j++){if(pats[j].test(t)){try{els[i].click();}catch(e){}return 'clicked';}}}return 'noclick';})()"
+        webView.evaluateJavaScript(clickJS) { [weak self] _, _ in
+            // 点完等 2 秒再取页面（确认后页面可能刷新/解锁内容）。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                self?.grabHTML()
+            }
+        }
+    }
+
+    private func grabHTML() {
+        guard let webView = webView else { finish(""); return }
+        webView.evaluateJavaScript("document.documentElement.outerHTML") { [weak self] value, _ in
+            self?.finish(value as? String ?? "")
+        }
+    }
+
+    private func finish(_ html: String) {
+        guard !finished else { return }
+        finished = true
+        extractWork?.cancel()
+        webView?.stopLoading()
+        webView?.navigationDelegate = nil
+        let completion = self.completion
+        self.completion = nil
+        webView = nil
+        // 把浏览器拿到的 Cookie 同步回共享仓库，后续直接取页也能带上年龄确认。
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+            for c in cookies { HTTPCookieStorage.shared.setCookie(c) }
+            completion?(html)
+        }
     }
 }
 
