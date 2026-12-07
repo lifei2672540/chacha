@@ -24,10 +24,19 @@ struct HikerHomeView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
+                        // 分享导入（文件 App 里长按 .json → 共享 → 茶茶点播）的结果也在这里显示，
+                        // 不然导失败了页面上一点动静都没有。
+                        if !importResult.isEmpty {
+                            Text(importResult).font(.caption).foregroundColor(importFailed ? .red : .secondary)
+                                .multilineTextAlignment(.center)
+                        }
                     }
                     .padding()
                 } else {
                     List {
+                        if !importResult.isEmpty {
+                            Text(importResult).font(.caption).foregroundColor(importFailed ? .red : .secondary)
+                        }
                         ForEach(rules) { rule in
                             NavigationLink(value: rule) {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -46,7 +55,7 @@ struct HikerHomeView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("添加") { newURL = ""; addError = ""; showAdd = true }
+                    Button("添加") { newURL = ""; addError = ""; importResult = ""; importFailed = false; showAdd = true }
                 }
             }
             .sheet(isPresented: $showAdd) {
@@ -92,6 +101,14 @@ struct HikerHomeView: View {
                     showFilePicker = false
                     Task { await importFiles(urls) }
                 } onCancel: { showFilePicker = false }
+            }
+            // 文件 App 里“共享 → 茶茶点播”送来的 .json（1.5.32）：取走导入，
+            // 和数据库的 .db 分享导入同一条路（选择器点“打开”没反应的另一条路）。
+            .task {
+                if let url = HikerStore.pendingOpenURL {
+                    HikerStore.pendingOpenURL = nil
+                    await importFiles([url])
+                }
             }
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 76) }
         }
