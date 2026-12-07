@@ -15,8 +15,8 @@ targets:
       path: NetSpeediOS/Info.plist
       properties:
         CFBundleDisplayName: 网速灵动岛
-        CFBundleShortVersionString: 1.0.1
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: 1.0.2
+        CFBundleVersion: "3"
         # 启动屏：没有它 iOS 会把 App 当老应用 letterbox（16 Pro Max 上只占半屏）
         UILaunchScreen: {}
         # 灵动岛总开关：没有它 Activity.request 会直接失败
@@ -43,8 +43,8 @@ targets:
       path: NetSpeedWidget/Info.plist
       properties:
         CFBundleDisplayName: 网速灵动岛
-        CFBundleShortVersionString: 1.0.1
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: 1.0.2
+        CFBundleVersion: "3"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NetSpeedWidgetBundle
