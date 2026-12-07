@@ -82,11 +82,16 @@ struct HikerHomeView: View {
                         }
                     }
                 }
-                .sheet(isPresented: $showFilePicker) {
-                    HikerJSONPicker { urls in
-                        Task { await importFiles(urls) }
-                    } onCancel: { }
-                }
+            }
+            // 选择器挂在最外层 NavigationStack 上，不挂在添加页（另一个 sheet）里：
+            // 1.5.30 初版挂在添加页里，真机上选了文件点“打开”没反应（选框不关、
+            // 回调不走），和 1.5.16 的 .fileImporter 一个症状；数据库的
+            // DbDocumentPicker 1.5.23 也是把 sheet 挪到最外层才正常。
+            .sheet(isPresented: $showFilePicker) {
+                HikerJSONPicker { urls in
+                    showFilePicker = false
+                    Task { await importFiles(urls) }
+                } onCancel: { showFilePicker = false }
             }
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 76) }
         }
