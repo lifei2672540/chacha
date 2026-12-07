@@ -20,6 +20,50 @@ struct SpeedActivityAttributes: ActivityAttributes {
 struct NetSpeedWidgetBundle: WidgetBundle {
     var body: some Widget {
         NetSpeedLiveActivity()
+        NetSpeedHomeWidget()
+    }
+}
+
+/// 桌面小组件（静态内容）：只用来证明小组件扩展本身能被系统加载。
+/// 扩展和小组件是同一个进程，实时网速存在主 App 的内存里，小组件读不到；
+/// 要显示真实数字需要 App Group 共享数据，那是下一步的事，这里先不放假数字。
+struct NetSpeedHomeWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "NetSpeedHomeWidget", provider: NetSpeedHomeProvider()) { _ in
+            VStack(alignment: .leading, spacing: 4) {
+                Text("网速灵动岛")
+                    .font(.headline)
+                Text("打开 App 查看实时网速")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text("灵动岛每秒更新")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+        }
+        .configurationDisplayName("网速灵动岛")
+        .description("打开 App 查看实时网速")
+        .supportedFamilies([.systemSmall])
+    }
+}
+
+struct NetSpeedHomeEntry: TimelineEntry {
+    let date: Date
+}
+
+struct NetSpeedHomeProvider: TimelineProvider {
+    func placeholder(in context: Context) -> NetSpeedHomeEntry {
+        NetSpeedHomeEntry(date: Date())
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (NetSpeedHomeEntry) -> Void) {
+        completion(NetSpeedHomeEntry(date: Date()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NetSpeedHomeEntry>) -> Void) {
+        completion(Timeline(entries: [NetSpeedHomeEntry(date: Date())], policy: .never))
     }
 }
 
