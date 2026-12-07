@@ -1,12 +1,17 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// 海阔规则入口：规则列表 + 添加（粘贴规则 JSON 地址）+ 左滑删除。
+/// 海阔规则入口：规则列表 + 添加（粘贴规则 JSON 地址 / 从文件导入）+ 左滑删除。
 struct HikerHomeView: View {
     @State private var rules: [HikerRule] = HikerStore.all()
     @State private var showAdd = false
     @State private var newURL = ""
     @State private var adding = false
     @State private var addError = ""
+    @State private var showFilePicker = false
+    @State private var importing = false
+    @State private var importResult = ""
+    @State private var importFailed = false
 
     var body: some View {
         NavigationStack {
@@ -15,7 +20,7 @@ struct HikerHomeView: View {
                     VStack(spacing: 12) {
                         Text("还没有规则，点右上角添加")
                             .foregroundColor(.secondary)
-                        Text("粘贴一条海阔规则的地址（JSON），就能直接浏览和播放。")
+                        Text("粘贴一条海阔规则的地址（JSON），或从文件导入，就能直接浏览和播放。")
                             .font(.caption)
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
@@ -53,6 +58,14 @@ struct HikerHomeView: View {
                                 .autocorrectionDisabled()
                             Text("单个规则地址加一个；合集地址一次加多个。").font(.caption).foregroundColor(.secondary)
                         }
+                        Section("从文件导入") {
+                            Button(importing ? "导入中…" : "选择 JSON 文件") { showFilePicker = true }
+                                .disabled(importing)
+                            Text("单个或多个 .json 文件都能导；一个文件里也可以放多条规则（数组）。").font(.caption).foregroundColor(.secondary)
+                            if !importResult.isEmpty {
+                                Text(importResult).font(.caption).foregroundColor(importFailed ? .red : .secondary)
+                            }
+                        }
                         if !addError.isEmpty {
                             Text(addError).foregroundColor(.red).font(.caption)
                         }
@@ -68,6 +81,11 @@ struct HikerHomeView: View {
                             Button("取消") { showAdd = false }
                         }
                     }
+                }
+                .sheet(isPresented: $showFilePicker) {
+                    HikerJSONPicker { urls in
+                        Task { await importFiles(urls) }
+                    } onCancel: { }
                 }
             }
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 76) }
@@ -87,6 +105,55 @@ struct HikerHomeView: View {
             showAdd = false
         } else {
             addError = "加不上：地址打不开或不是规则/合集 JSON"
+        }
+    }
+
+    /// 从文件导入：单选或多选 .json；成功就刷新列表，全部成功才关添加页，
+    /// 有失败的留在页里显示结果（失败的是文件不是规则 JSON，或合集里的地址打不开）。
+    private func importFiles(_ urls: [URL]) async {
+        importing = true
+        defer { importing = false }
+        let (added, failed) = await HikerStore.addFiles(urls)
+        importFailed = added == 0
+        if added > 0 { rules = HikerStore.all() }
+        if added > 0, failed == 0 {
+            showAdd = false
+        } else if added > 0 {
+            importResult = "导入了 \(added) 条规则，\(failed) 个文件没导进来"
+        } else {
+            importResult = "没导进来：文件不是规则 JSON，或合集里的地址打不开"
+        }
+    }
+}
+
+/// 规则 JSON 文件选择器（1.5.30）：单选或多选 .json 文件，批量导入规则。
+/// DbDocumentPicker（.db）同款 UIKit 直包；SwiftUI 的 .fileImporter 在本机上
+/// 1.5.16 就没反应过，不用它。
+struct HikerJSONPicker: UIViewControllerRepresentable {
+    var onPick: ([URL]) -> Void
+    var onCancel: () -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: false)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = true
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: HikerJSONPicker
+        init(_ parent: HikerJSONPicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            parent.onPick(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCancel()
         }
     }
 }
