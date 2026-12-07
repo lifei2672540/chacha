@@ -277,10 +277,10 @@ struct UsageStatsView: View {
                                     VStack(spacing: 2) {
                                         Rectangle()
                                             .fill(Color.blue)
-                                            .frame(width: 16, height: barHeight(history[i].down, max: maxValue))
+                                            .frame(width: 16, height: barHeight(history[i].down, maxValue: maxValue))
                                         Rectangle()
                                             .fill(Color.pink)
-                                            .frame(width: 16, height: barHeight(history[i].up, max: maxValue))
+                                            .frame(width: 16, height: barHeight(history[i].up, maxValue: maxValue))
                                     }
                                     .frame(height: 120, alignment: .bottom)
                                     Text(shortDate(history[i].date))
@@ -305,9 +305,9 @@ struct UsageStatsView: View {
         }
     }
 
-    private func barHeight(_ value: Double, max: Double) -> CGFloat {
-        guard max > 0 else { return 2 }
-        return max(2, CGFloat(value / max) * 56)
+    private func barHeight(_ value: Double, maxValue: Double) -> CGFloat {
+        guard maxValue > 0 else { return 2 }
+        return Swift.max(2, CGFloat(value / maxValue) * 56)
     }
 
     private func shortDate(_ date: String) -> String {
