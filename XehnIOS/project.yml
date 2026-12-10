@@ -39,6 +39,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xehn.ios
         CODE_SIGN_ENTITLEMENTS: XehnIOS.entitlements
+        # Go 运行时做 DNS 要用系统的 libresolv（_res_9_ninit 等符号），
+        # 不链它 Archive 会在链接期报 Undefined symbols。见 run #4。
+        OTHER_LDFLAGS: -lresolv
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
   XehnTunnel:
@@ -60,6 +63,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xehn.ios.tunnel
         CODE_SIGN_ENTITLEMENTS: XehnTunnel.entitlements
+        # 隧道扩展第二阶段也要链 Engine，Go 运行时的 DNS 符号同样要 libresolv，
+        # 现在就加上，免得到时再红一次。
+        OTHER_LDFLAGS: -lresolv
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: "YES"
