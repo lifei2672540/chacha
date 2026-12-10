@@ -1,0 +1,62 @@
+name: XehnIOS
+targets:
+  XehnIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: XehnIOS
+    # 隧道扩展：XcodeGen 会自动把它嵌进主 App 的 PlugIns，
+    # 并生成 Embed App Extensions 阶段（构建后用 pbxproj 里的
+    # "Embed App Extensions" 核对）。
+    # Engine.xcframework 由 CI 的 gomobile bind 一步产出，xcodegen 之前必须已存在。
+    dependencies:
+      - target: XehnTunnel
+      - framework: Engine.xcframework
+        embed: true
+    info:
+      path: XehnIOS/Info.plist
+      properties:
+        CFBundleDisplayName: Xehn
+        CFBundleShortVersionString: 0.1.0
+        CFBundleVersion: "1"
+        # 启动屏：没有它 iOS 会把 App 当老应用 letterbox（16 Pro Max 上只占半屏）
+        UILaunchScreen: {}
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    # 未签名 IPA 里装不进 entitlements：真正生效的是用户签名时用的
+    # provisioning profile。用户必须先在开发者后台给 com.xehn.ios 和
+    # com.xehn.ios.tunnel 两个 App ID 都开 NetworkExtension 能力，
+    # 否则签名那步就会失败。这里只保证工程引用正确。
+    entitlements: XehnIOS.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xehn.ios
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+  XehnTunnel:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: XehnTunnel
+    info:
+      path: XehnTunnel/Info.plist
+      properties:
+        CFBundleDisplayName: Xehn
+        CFBundleShortVersionString: 0.1.0
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    entitlements: XehnTunnel.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xehn.ios.tunnel
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
