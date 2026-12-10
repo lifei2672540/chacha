@@ -380,11 +380,17 @@ struct LiveView: View {
 
 // MARK: - 某个直播源的分组频道列表
 
+/// 点播目标：用集本身驱动打开（DetailView 同款写法），集不到位 cover 就打不开，
+/// 杜绝 bool + if let 开了个空壳黑屏这一类问题。
+struct LivePlayTarget: Identifiable, Hashable {
+    var id: String { group.id + "|" + episode.id }
+    var group: VodGroup
+    var episode: Episode
+}
+
 struct LiveSourceView: View {
     var source: LiveSource
-    @State private var playGroup: VodGroup? = nil
-    @State private var playEpisode: Episode? = nil
-    @State private var showPlayer = false
+    @State private var playTarget: LivePlayTarget? = nil
 
     var body: some View {
         List {
@@ -393,9 +399,8 @@ struct LiveSourceView: View {
                     ForEach(group.channels) { channel in
                         Button {
                             let (g, ep) = vodGroup(for: channel)
-                            playGroup = g
-                            playEpisode = ep
-                            showPlayer = true
+                            ErrorLog.append("直播点播 \(channel.name) \(channel.url)")
+                            playTarget = LivePlayTarget(group: g, episode: ep)
                         } label: {
                             HStack {
                                 Text(channel.name)
@@ -413,11 +418,9 @@ struct LiveSourceView: View {
         }
         .navigationTitle(source.displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .fullScreenCover(isPresented: $showPlayer) {
-            if let g = playGroup, let ep = playEpisode {
-                PlayerView(group: g, sourceIdx: 0, lineIdx: 0, startEpisode: ep,
-                           sourceLabel: "直播", lineLabel: "直播")
-            }
+        .fullScreenCover(item: $playTarget) { t in
+            PlayerView(group: t.group, sourceIdx: 0, lineIdx: 0, startEpisode: t.episode,
+                       sourceLabel: "直播", lineLabel: "直播")
         }
     }
 
