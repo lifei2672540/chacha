@@ -69,6 +69,8 @@ jobs:
           done
           echo "--- constructor + Engine class excerpt (phase 2 needs exact names) ---"
           grep -n "EngineNewEngine\|@interface EngineEngine" "$HDR" | head -10
+          echo "--- full EngineEngine ObjC interface (phase 2 reference) ---"
+          awk '/@interface EngineEngine/,/@end/' "$HDR" | head -120
           test "$MISSING" = 0 || (echo "API probe failed" && exit 1)
 
       - name: Install XcodeGen
