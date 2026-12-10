@@ -1,0 +1,135 @@
+name: Build XehnIOS IPA
+on:
+  push:
+    paths:
+      - 'XehnIOS/**'
+      - '.github/workflows/xehn.yml'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      GOTOOLCHAIN: local
+      # 上游 xehn xehn-android 分支的钉死提交（0.2.37，本地已验过 API 面）。
+      # 上游推进时先在本地核对再改这个值，不要跟 HEAD 浮动。
+      XEHN_UPSTREAM_SHA: 4cee625229c9cc084b2cd77a97c191260e8421f0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone upstream xehn engine (pinned)
+        run: |
+          git clone https://github.com/hezhanleiok/xehn upstream-xehn
+          cd upstream-xehn
+          git checkout "$XEHN_UPSTREAM_SHA"
+          git rev-parse HEAD
+          test -f engine/go.mod && echo "engine/go.mod OK"
+          grep '^go ' engine/go.mod
+
+      # 不开 setup-go 的模块缓存：engine 依赖多（gvisor / psiphon / mihomo），
+      # 每次全量下载，bind 一步耗时较长是正常的。
+      - name: Set up Go 1.26.3
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.3'
+
+      - name: Go version check (must be 1.26.x, never 1.27)
+        run: |
+          go version
+          go version | grep -q 'go1\.26\.' || (echo "Go version is NOT 1.26.x, abort" && exit 1)
+
+      - name: Install gomobile / gobind (pinned to engine's x/mobile)
+        working-directory: upstream-xehn/engine
+        run: |
+          MOBILE_VER=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          echo "x/mobile: $MOBILE_VER"
+          go install "golang.org/x/mobile/cmd/gomobile@$MOBILE_VER"
+          go install "golang.org/x/mobile/cmd/gobind@$MOBILE_VER"
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          gomobile version
+
+      - name: gomobile bind (iOS XCFramework)
+        working-directory: upstream-xehn/engine
+        run: |
+          gomobile bind -target=ios -ldflags='-w -s' -o "$GITHUB_WORKSPACE/XehnIOS/Engine.xcframework" github.com/xhwarp/android-engine
+
+      - name: Probe XCFramework
+        run: |
+          echo "--- layout ---"
+          find XehnIOS/Engine.xcframework -maxdepth 3 -print | head -30
+          echo "--- binary arch (expect arm64) ---"
+          lipo -info XehnIOS/Engine.xcframework/ios-arm64/Engine.framework/Engine
+          echo "--- size ---"
+          du -sh XehnIOS/Engine.xcframework
+          echo "--- API symbols in generated header (gobind silently skips struct-by-value methods) ---"
+          HDR=XehnIOS/Engine.xcframework/ios-arm64/Engine.framework/Headers/Engine.objc.h
+          test -f "$HDR" || (echo "Engine.objc.h MISSING" && exit 1)
+          MISSING=0
+          for sym in "EngineNewEngine" "connect:" "disconnect" "statusJSON" "setTunFD:" "setLogSink:" "versionString" "logs"; do
+            if grep -q "$sym" "$HDR"; then echo "OK $sym"; else echo "MISSING $sym"; MISSING=1; fi
+          done
+          echo "--- constructor + Engine class excerpt (phase 2 needs exact names) ---"
+          grep -n "EngineNewEngine\|@interface EngineEngine" "$HDR" | head -10
+          test "$MISSING" = 0 || (echo "API probe failed" && exit 1)
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: XehnIOS
+        run: xcodegen generate
+
+      - name: Probe generated project wiring
+        working-directory: XehnIOS
+        run: |
+          echo "--- Tunnel extension refs in pbxproj ---"
+          grep -n "XehnTunnel" XehnIOS.xcodeproj/project.pbxproj | head -20 || echo "NO TUNNEL REF"
+          echo "--- Embed App Extensions phase ---"
+          grep -n "Embed App Extensions" XehnIOS.xcodeproj/project.pbxproj || echo "NO EMBED EXTENSIONS PHASE"
+          echo "--- Embed Frameworks phase ---"
+          grep -n "Embed Frameworks" XehnIOS.xcodeproj/project.pbxproj || echo "NO EMBED FRAMEWORKS PHASE"
+          echo "--- Engine.xcframework refs ---"
+          grep -n "Engine.xcframework" XehnIOS.xcodeproj/project.pbxproj | head -5 || echo "NO ENGINE REFS"
+          echo "--- Entitlements (both targets must carry NetworkExtension) ---"
+          grep -n "CODE_SIGN_ENTITLEMENTS" XehnIOS.xcodeproj/project.pbxproj || echo "NO ENTITLEMENTS SETTING"
+          echo "--- Tunnel NSExtension point ---"
+          grep -n "NSExtensionPointIdentifier" -A 1 XehnTunnel/Info.plist || echo "NO EXTENSION POINT"
+
+      - name: Archive (unsigned, for self-signing)
+        working-directory: XehnIOS
+        run: |
+          xcodebuild -project XehnIOS.xcodeproj -scheme XehnIOS -sdk iphoneos -configuration Release archive -archivePath build/XehnIOS.xcarchive CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA
+        working-directory: XehnIOS
+        run: |
+          mkdir -p Payload
+          cp -r build/XehnIOS.xcarchive/Products/Applications/XehnIOS.app Payload/
+          zip -r XehnIOS-unsigned.ipa Payload
+
+      - name: Verify IPA
+        working-directory: XehnIOS
+        run: |
+          rm -rf verify && mkdir verify && cd verify
+          unzip -q ../XehnIOS-unsigned.ipa
+          echo "--- app + appex presence ---"
+          test -d Payload/XehnIOS.app || (echo "APP MISSING" && exit 1)
+          test -d Payload/XehnIOS.app/PlugIns/XehnTunnel.appex || (echo "APPEX MISSING" && exit 1)
+          echo "APP + APPEX present"
+          echo "--- binaries are arm64 ---"
+          lipo -archs Payload/XehnIOS.app/XehnIOS
+          lipo -archs Payload/XehnIOS.app/PlugIns/XehnTunnel.appex/XehnTunnel
+          echo "--- Engine framework embedded in app ---"
+          test -f Payload/XehnIOS.app/Frameworks/Engine.framework/Engine || (echo "ENGINE FRAMEWORK MISSING" && exit 1)
+          lipo -archs Payload/XehnIOS.app/Frameworks/Engine.framework/Engine
+          echo "--- app links Engine framework ---"
+          otool -L Payload/XehnIOS.app/XehnIOS | grep -i Engine || (echo "APP DOES NOT LINK ENGINE" && exit 1)
+          echo "--- appex extension point ---"
+          python3 -c "import plistlib; p=plistlib.load(open('Payload/XehnIOS.app/PlugIns/XehnTunnel.appex/Info.plist','rb')); print('NSExtensionPointIdentifier:', p['NSExtension']['NSExtensionPointIdentifier']); assert p['NSExtension']['NSExtensionPointIdentifier']=='com.apple.networkextension.packet-tunnel'"
+          echo "--- IPA size ---"
+          ls -la ../XehnIOS-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: XehnIOS-unsigned-ipa
+          path: XehnIOS/XehnIOS-unsigned.ipa
