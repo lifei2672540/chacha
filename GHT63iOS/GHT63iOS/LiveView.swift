@@ -1,4 +1,5 @@
 import SwiftUI
+import MobileVLCKit
 
 // MARK: - 直播数据模型（UserDefaults 存多个直播源）
 
@@ -419,19 +420,203 @@ struct LiveSourceView: View {
         .navigationTitle(source.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(item: $playTarget) { t in
-            PlayerView(group: t.group, sourceIdx: 0, lineIdx: 0, startEpisode: t.episode,
-                       sourceLabel: "直播", lineLabel: "直播")
+            LiveVLCPlayerView(episode: t.episode)
+                .id(t.episode.id)
         }
     }
 
-    /// 直播频道拼成一个单集 VodGroup，走现有播放器直连（与数据库直链同一条路）：
-    /// pyApi/embyId 为空、地址不以采集端开头、不是 hiker 惰性地址 → 走 playDirect，
-    /// .m3u8 免嗅探直接喂 AVPlayer。
+    /// 直播频道拼成一个单集 VodGroup，只当点播目标的身份用（LivePlayTarget 的 group）。
+    /// 播放不走 AVPlayer：流是 TS 里的 HEVC，AVPlayer 不解，走下面的 VLC 软解页。
     private func vodGroup(for channel: LiveChannel) -> (VodGroup, Episode) {
         let ep = Episode(title: channel.name, url: channel.url)
         let line = PlayLine(lineIndex: 0, episodes: [ep], label: "直播")
         let src = VodSource(sourceLabel: "直播", remarks: "", actor: "", director: "", lines: [line])
         let group = VodGroup(name: channel.name, pic: "", typeName: "直播", year: "", content: "", sources: [src])
         return (group, ep)
+    }
+}
+
+// MARK: - 直播软解播放（VLCKit）
+
+/// VLC 播放器模型：只给直播页用。AVPlayer 不解 TS 里的 HEVC，
+/// 直播流（HEVC + AAC 装在 TS 分片里）走这里播。
+/// 状态回调可能不在主线程到，用 DispatchQueue.main 转一下再改 @Published。
+final class LiveVLCPlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
+    @Published var isPlaying = false
+    @Published var stateText = "正在打开…"
+    @Published var resolutionText = "—"
+    @Published var errorText: String? = nil
+
+    let player = VLCMediaPlayer()
+    private var sizeTimer: Timer?
+    private var watchdog: Task<Void, Never>?
+
+    init(urlString: String) {
+        super.init()
+        if let url = URL(string: urlString) {
+            player.delegate = self
+            player.media = VLCMedia(url: url)
+        } else {
+            errorText = "播放地址不对：换个频道试试"
+        }
+    }
+
+    /// 把画面挂到给定的 UIView 上（UIViewRepresentable 里调）。
+    func attachDrawable(_ view: UIView) {
+        player.drawable = view
+    }
+
+    func start() {
+        if errorText != nil { return }
+        player.play()
+        sizeTimer?.invalidate()
+        sizeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            let s = self.player.videoSize
+            if s.width > 0 && s.height > 0 {
+                self.resolutionText = "\(Int(s.width))×\(Int(s.height))"
+            }
+        }
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            guard let self = self else { return }
+            if Task.isCancelled { return }
+            if self.player.state == .opening || self.player.state == .buffering {
+                DispatchQueue.main.async {
+                    self.errorText = "加载超时：该频道打不开，换个频道试试"
+                    self.player.stop()
+                }
+            }
+        }
+    }
+
+    func togglePlay() {
+        if player.isPlaying {
+            player.pause()
+        } else {
+            player.play()
+        }
+    }
+
+    func stop() {
+        watchdog?.cancel()
+        watchdog = nil
+        sizeTimer?.invalidate()
+        sizeTimer = nil
+        player.stop()
+    }
+
+    deinit {
+        stop()
+    }
+
+    // MARK: VLCMediaPlayerDelegate
+
+    func mediaPlayerStateChanged(_ aNotification: Notification) {
+        let state = player.state
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            switch state {
+            case .opening:
+                self.stateText = "正在打开…"
+            case .buffering:
+                self.stateText = "缓冲中…"
+            case .playing:
+                self.stateText = "播放中"
+                self.isPlaying = true
+                self.watchdog?.cancel()
+            case .paused:
+                self.stateText = "已暂停"
+                self.isPlaying = false
+            case .stopped:
+                self.stateText = "已停止"
+                self.isPlaying = false
+            case .ended:
+                self.stateText = "已结束"
+                self.isPlaying = false
+            case .error:
+                self.stateText = "播放失败"
+                self.isPlaying = false
+                self.errorText = "播放失败：该频道播不了，换个频道试试"
+            case .esAdded:
+                self.stateText = "播放中"
+            @unknown default:
+                self.stateText = "播放中"
+            }
+        }
+    }
+}
+
+/// VLC 画面层：一个普通 UIView，挂给 player.drawable。
+struct LiveVLCVideoView: UIViewRepresentable {
+    var model: LiveVLCPlayerModel
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .black
+        model.attachDrawable(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+/// 直播软解播放页：VLC 播源地址。点频道走这里，不走 AVPlayer。
+/// 退出本页（返回）时停播；切频道是先退出再点，旧的播放器跟着旧页一起停掉。
+struct LiveVLCPlayerView: View {
+    var episode: Episode
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model: LiveVLCPlayerModel
+
+    init(episode: Episode) {
+        self.episode = episode
+        _model = StateObject(wrappedValue: LiveVLCPlayerModel(urlString: episode.url))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 18))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .background(.ultraThinMaterial)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    Text(episode.title)
+                        .font(.headline).bold().foregroundColor(.white).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                LiveVLCVideoView(model: model)
+                VStack(spacing: 10) {
+                    if let e = model.errorText {
+                        Text(e).foregroundColor(.red)
+                        Button("返回") { dismiss() }
+                    }
+                    HStack(spacing: 24) {
+                        Button { model.togglePlay() } label: {
+                            Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 30)).foregroundColor(.white)
+                        }
+                        .buttonStyle(.plain)
+                        // 状态 · 分辨率 · 码率（VLCKit 不给码率，这里固定显示 —）。
+                        Text("\(model.stateText) · \(model.resolutionText) · —")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.75))
+                    }
+                    .padding(.bottom, 20)
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .onAppear { model.start() }
+        .onDisappear { model.stop() }
     }
 }
