@@ -32,10 +32,13 @@ targets:
     # provisioning profile。用户必须先在开发者后台给 com.xehn.ios 和
     # com.xehn.ios.tunnel 两个 App ID 都开 NetworkExtension 能力，
     # 否则签名那步就会失败。这里只保证工程引用正确。
-    entitlements: XehnIOS.entitlements
+    # 注意：别用 entitlements: <文件> 的写法，CI 装的最新 XcodeGen
+    # 只接受字典形式，字符串会报 Decoding failed；改用
+    # CODE_SIGN_ENTITLEMENTS 指文件路径。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xehn.ios
+        CODE_SIGN_ENTITLEMENTS: XehnIOS.entitlements
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
   XehnTunnel:
@@ -53,10 +56,10 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
-    entitlements: XehnTunnel.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xehn.ios.tunnel
+        CODE_SIGN_ENTITLEMENTS: XehnTunnel.entitlements
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: "YES"
