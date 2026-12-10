@@ -53,10 +53,10 @@ struct GHT63App: App {
                     .preferredColorScheme(.dark)
                     .tabItem { Label("海阔", systemImage: "globe") }
                     .tag(5)
-                MagnetView()
+                LiveView()
                     .toolbar(.hidden, for: .tabBar)
                     .preferredColorScheme(.dark)
-                    .tabItem { Label("磁力", systemImage: "magnet") }
+                    .tabItem { Label("直播", systemImage: "tv") }
                     .tag(6)
                 DbHomeView()
                     .toolbar(.hidden, for: .tabBar)
@@ -109,7 +109,7 @@ private struct GlassTabBar: View {
         ("Emby", "play.rectangle"),
         ("设置", "gear"),
         ("海阔", "globe"),
-        ("磁力", "magnet"),
+        ("直播", "tv"),
         ("数据库", "cylinder.fill"),
     ]
     var body: some View {
