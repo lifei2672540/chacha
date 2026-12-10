@@ -54,6 +54,23 @@ jobs:
           ls Python.xcframework/ios-arm64/Python.framework/lib-dynload | wc -l
           ls python/lib/python3.11/lib-dynload | wc -l
           du -sh python Python.xcframework
+      - name: Fetch MobileVLCKit XCFramework (3.7.2, stable)
+        working-directory: GHT63iOS
+        run: |
+          set -e
+          # 直播软解用 VLCKit 3.7.2 稳定版预编译包（SPM 只有 4.0 不稳定 nightly，
+          # 874MB 且地址带日期天天变，不用）。走 CI 下载，不进仓库，跟 Python.xcframework 一个路子。
+          URL="https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.2-3e42ae47-79128878.tar.xz"
+          SHA="77b867667e5e62aa4062e71b7a4f76a0e2f505425916091c0eb0f94d9ad4af80"
+          curl -fL --retry 3 --retry-delay 10 --retry-all-errors -o MobileVLCKit.tar.xz "$URL"
+          echo "$SHA  MobileVLCKit.tar.xz" | shasum -a 256 -c -
+          rm -rf MobileVLCKit-binary MobileVLCKit.xcframework
+          tar -xJf MobileVLCKit.tar.xz
+          mv MobileVLCKit-binary/MobileVLCKit.xcframework ./MobileVLCKit.xcframework
+          rm -rf MobileVLCKit-binary MobileVLCKit.tar.xz
+          test -f MobileVLCKit.xcframework/Info.plist
+          test -f MobileVLCKit.xcframework/ios-arm64_armv7_armv7s/MobileVLCKit.framework/MobileVLCKit
+          du -sh MobileVLCKit.xcframework
       - name: Vendor pure Python deps (stage 2)
         working-directory: GHT63iOS
         run: |
@@ -89,6 +106,8 @@ jobs:
           grep -n "FRAMEWORK_SEARCH_PATHS" -A 3 GHT63iOS.xcodeproj/project.pbxproj || echo "NO SEARCH PATHS"
           echo "--- Embed Frameworks phase ---"
           grep -n "Embed Frameworks" GHT63iOS.xcodeproj/project.pbxproj || echo "NO EMBED PHASE"
+          echo "--- MobileVLCKit.xcframework refs in pbxproj ---"
+          grep -n "MobileVLCKit.xcframework" GHT63iOS.xcodeproj/project.pbxproj || echo "NO VLCKIT REF"
       - name: Archive (unsigned, for AltStore self-signing)
         working-directory: GHT63iOS
         run: |
@@ -143,6 +162,8 @@ jobs:
           mkdir -p Payload
           cp -r build/GHT63iOS.xcarchive/Products/Applications/GHT63iOS.app Payload/
           zip -r GHT63iOS-unsigned.ipa Payload
+          echo "--- VLCKit license in bundle (LGPL 2.1, app/ folder reference) ---"
+          ls Payload/GHT63iOS.app/app/VLCKit-LICENSE.txt || echo "NO VLCKIT LICENSE IN BUNDLE"
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
