@@ -656,8 +656,71 @@ class Spider(BaseSpider):
     static func localSources() -> [PySource] {
         localSourcesRaw().compactMap { d in
             guard let name = d["name"] as? String, let file = d["file"] as? String else { return nil }
-            return PySource(name: name, api: "local://" + file, ext: "")
+            return PySource(name: name, api: "local://" + file, ext: d["ext"] as? String ?? "")
         }
+    }
+
+    /// 导入单个 py（分享文件/粘贴链接/粘贴代码共用）：写文件、登记、清脚本缓存。
+    /// 同文件名覆盖旧的，改完重新导入立刻生效，不用重启 App。
+    static func importPy(name: String, fileName: String, code: String, ext: String = "") throws -> PySource {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw PySpider.PyError.bridge("py 内容是空的")
+        }
+        guard code.contains("Spider") else {
+            throw PySpider.PyError.bridge("文件里没找到 Spider，不像 PY 源")
+        }
+        let file = sanitizePyFileName(fileName)
+        let dir = localDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try code.write(to: dir.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        let api = "local://" + file
+        PyAPI.forgetScript(api: api)
+        var list = localSourcesRaw()
+        list.removeAll { ($0["file"] as? String) == file }
+        var entry: [String: Any] = ["name": name, "file": file]
+        if !ext.isEmpty { entry["ext"] = ext }
+        list.append(entry)
+        let data = try JSONSerialization.data(withJSONObject: list)
+        UserDefaults.standard.set(data, forKey: localListKey)
+        return PySource(name: name, api: api, ext: ext)
+    }
+
+    /// 分享导入：读文件 App 送来的 .py（收件箱副本不是安全作用域资源，
+    /// 不能 guard startAccessing——海阔 1.5.32 就是这么把文件拦在门外的）。
+    static func importPyFile(at url: URL) throws -> PySource {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        let code = decodePyText(data)
+        let file = url.lastPathComponent
+        let name = (file as NSString).deletingPathExtension
+        return try importPy(name: name.isEmpty ? file : name, fileName: file, code: code)
+    }
+
+    /// py 文本解码：UTF-8 优先，退 GB18030，最后有损 UTF-8。
+    static func decodePyText(_ data: Data) -> String {
+        if let s = String(data: data, encoding: .utf8) { return s }
+        let gb = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        if let s = String(data: data, encoding: gb) { return s }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// 文件名清洗：只留字母数字、中文和 -_.，其余换 -，保证 .py 结尾。
+    static func sanitizePyFileName(_ raw: String) -> String {
+        var base = (raw as NSString).lastPathComponent
+        if base.lowercased().hasSuffix(".py") { base = String(base.dropLast(3)) }
+        var out = ""
+        for ch in base {
+            if ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == "." {
+                out.append(ch)
+            } else {
+                out.append("-")
+            }
+        }
+        while out.hasPrefix(".") || out.hasPrefix("-") { out.removeFirst() }
+        if out.isEmpty { out = "imported" }
+        return out + ".py"
     }
 
     static func deleteLocalSource(_ source: PySource) {
