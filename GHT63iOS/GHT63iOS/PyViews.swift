@@ -206,6 +206,15 @@ struct PyHomeView: View {
                         Text("粘一个站的网址，爬页面认分类与内容链接，一键生成 py 蜘蛛，存成本地源。")
                             .foregroundColor(.gray)
                     }
+                    Section {
+                        NavigationLink(destination: PyImportView()) {
+                            Label("导入 PY 文件", systemImage: "square.and.arrow.down")
+                                .foregroundColor(.white)
+                        }
+                    } footer: {
+                        Text("单独导入一个 py：粘贴 py 链接下载，或粘贴代码。也可以在文件 App 里长按 .py 文件 → 共享 → 茶茶点播。")
+                            .foregroundColor(.gray)
+                    }
                     if !localSources.isEmpty {
                         Section {
                             ForEach(localSources) { s in
@@ -218,9 +227,9 @@ struct PyHomeView: View {
                                 localSources = SpiderGen.localSources()
                             }
                         } header: {
-                            Text("本地生成（\(localSources.count) 个源）").foregroundColor(.gray)
+                            Text("本地源（\(localSources.count) 个）").foregroundColor(.gray)
                         } footer: {
-                            Text("左滑可删。同一站重复生成会覆盖旧文件。").foregroundColor(.gray)
+                            Text("生成和导入的源都在这里。左滑可删；同名重新导入会覆盖，立刻生效。").foregroundColor(.gray)
                         }
                     }
                     if let error = error, sources.isEmpty {
@@ -426,5 +435,104 @@ struct PyDetailLoader: View {
                 self.error = "详情加载失败：\(error)"
             }
         }
+    }
+}
+
+// MARK: - 手动导入单个 py（粘贴链接下载 / 粘贴代码；文件本身走分享导入）
+
+struct PyImportView: View {
+    @State private var nameText = ""
+    @State private var urlText = ""
+    @State private var codeText = ""
+    @State private var extText = ""
+    @State private var busy = false
+    @State private var message: String?
+    @State private var messageOK = false
+    var body: some View {
+        List {
+            Section {
+                TextField("名称（可选，留空用文件名）", text: $nameText)
+                    .textInputAutocapitalization(.never)
+                TextField("ext 配置（可选，一般留空）", text: $extText)
+                    .textInputAutocapitalization(.never)
+            } footer: {
+                Text("导入后在「PY订阅 → 本地源」里。同名重新导入会覆盖旧的，立刻生效。")
+                    .foregroundColor(.gray)
+            }
+            Section {
+                TextField("粘贴 .py 文件链接（http/https）", text: $urlText)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                Button(busy ? "导入中…" : "下载并导入") { Task { await importFromURL() } }
+                    .disabled(busy || urlText.trimmingCharacters(in: .whitespaces).isEmpty)
+            } header: {
+                Text("链接导入").foregroundColor(.gray)
+            }
+            Section {
+                TextEditor(text: $codeText)
+                    .frame(minHeight: 180)
+                    .font(.system(.footnote, design: .monospaced))
+                Button(busy ? "导入中…" : "导入代码") { importFromCode() }
+                    .disabled(busy || codeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("粘贴代码导入").foregroundColor(.gray)
+            } footer: {
+                Text("也可以在文件 App 里长按 .py 文件 → 共享 → 茶茶点播，直接导入。")
+                    .foregroundColor(.gray)
+            }
+            if let message = message {
+                Section {
+                    Text(message).foregroundColor(messageOK ? .green : .red)
+                }
+            }
+        }
+        .navigationTitle("导入 PY 文件")
+    }
+    private func importFromURL() async {
+        let raw = urlText.trimmingCharacters(in: .whitespaces)
+        guard raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://"),
+              let enc = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: enc) else {
+            show("链接不对，要 http/https 开头的 .py 地址", ok: false)
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 30
+            let (data, _) = try await URLSession.shared.data(for: req)
+            let code = SpiderGen.decodePyText(data)
+            let file = url.lastPathComponent
+            let fallback = (file as NSString).deletingPathExtension
+            let name = nameText.trimmingCharacters(in: .whitespaces)
+            let src = try SpiderGen.importPy(name: name.isEmpty ? (fallback.isEmpty ? "导入的源" : fallback) : name,
+                                             fileName: file.isEmpty ? "imported.py" : file,
+                                             code: code,
+                                             ext: extText.trimmingCharacters(in: .whitespaces))
+            show("已导入「\(src.displayName)」，回上一页在「本地源」里打开。", ok: true)
+        } catch {
+            show("导入失败：\(error)", ok: false)
+        }
+    }
+    private func importFromCode() {
+        let name = nameText.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else {
+            show("粘贴代码导入要先填名称", ok: false)
+            return
+        }
+        do {
+            let src = try SpiderGen.importPy(name: name,
+                                             fileName: name + ".py",
+                                             code: codeText,
+                                             ext: extText.trimmingCharacters(in: .whitespaces))
+            show("已导入「\(src.displayName)」，回上一页在「本地源」里打开。", ok: true)
+        } catch {
+            show("导入失败：\(error)", ok: false)
+        }
+    }
+    private func show(_ text: String, ok: Bool) {
+        message = text
+        messageOK = ok
     }
 }

@@ -3,6 +3,8 @@ import SwiftUI
 /// 底部导航的状态（首页顶栏的搜索按钮、玻璃底栏共用）：切哪个 tab 就改它。
 final class TabNav: ObservableObject {
     @Published var selected = 0
+    /// PY 源分享导入的结果弹窗（1.5.38）：非空就弹，关掉清回 nil。
+    @Published var pyImportMessage: String?
 }
 
 @main
@@ -82,6 +84,14 @@ struct GHT63App: App {
             }
             // 视频 App 惯用深色 + 红色强调，不再是默认白底 demo 样
             .tint(.red)
+            .alert("导入 PY 源", isPresented: Binding(
+                get: { tabNav.pyImportMessage != nil },
+                set: { if !$0 { tabNav.pyImportMessage = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(tabNav.pyImportMessage ?? "")
+            }
             // 文件 App 里“共享 → 茶茶点播”送来的文件：记下来、切到对应 Tab，
             // 对应页面出现时取走导入（1.5.17：选择器点文件没反应的另一条路）。
             // .db 去数据库 Tab；.json 去海阔 Tab（1.5.32）。
@@ -93,6 +103,16 @@ struct GHT63App: App {
                 } else if ext == "json" {
                     HikerStore.pendingOpenURL = url
                     tabNav.selected = 5
+                } else if ext == "py" {
+                    // PY 源分享导入（1.5.38）：当场导入、弹窗确认、切回首页
+                    // （入口在首页「PY订阅 → 本地源」）。
+                    do {
+                        let src = try SpiderGen.importPyFile(at: url)
+                        tabNav.pyImportMessage = "已导入 PY 源「\(src.displayName)」，在首页「PY订阅 → 本地源」里打开。"
+                    } catch {
+                        tabNav.pyImportMessage = "PY 源导入失败：\(error)"
+                    }
+                    tabNav.selected = 0
                 }
             }
         }
