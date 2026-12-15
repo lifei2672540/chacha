@@ -28,8 +28,8 @@ targets:
       path: GHT63iOS/Info.plist
       properties:
         CFBundleDisplayName: 茶茶点播
-        CFBundleShortVersionString: 1.5.37
-        CFBundleVersion: "78"
+        CFBundleShortVersionString: 1.5.38
+        CFBundleVersion: "79"
         # 启动屏：没有它 iOS 会把 App 当老应用 letterbox（16 Pro Max 上只占半屏）
         UILaunchScreen: {}
         NSAppTransportSecurity:
@@ -69,6 +69,13 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - public.json
+          # PY 源导入：文件 App 里长按 .py → 共享 → 茶茶点播（1.5.38，
+          # 和 .db/.json 一样走分享，应用内选择器在这台设备上一直没反应）
+          - CFBundleTypeName: PY 源
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.python-script
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ght63.ios
