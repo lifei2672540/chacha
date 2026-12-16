@@ -94,7 +94,7 @@ enum PyAPI {
               let sites = o["sites"] as? [[String: Any]] else {
             throw PySpider.PyError.bridge("订阅解析失败")
         }
-        return sites.compactMap { s in
+        let remote: [PySource] = sites.compactMap { s in
             guard let type = s["type"] as? Int,
                   let api = s["api"] as? String else { return nil }
             if type == 3 {
@@ -107,13 +107,30 @@ enum PyAPI {
             }
             return nil
         }
+        // 本地导入的源排最前面：剧场换源里好找，首页也先试它，失败自动落到订阅源。
+        return LocalPy.localSources() + remote
     }
 
     static func script(api: String) async throws -> String {
         if let c = cacheQueue.sync(execute: { scriptCache[api] }) { return c }
-        let code = try await fetchText(api)
+        let code: String
+        if api.hasPrefix("local://") {
+            let file = String(api.dropFirst("local://".count))
+            let url = LocalPy.localDir().appendingPathComponent(file)
+            guard let s = try? String(contentsOf: url, encoding: .utf8) else {
+                throw PySpider.PyError.bridge("本地蜘蛛文件读不到：\(file)")
+            }
+            code = s
+        } else {
+            code = try await fetchText(api)
+        }
         cacheQueue.sync { scriptCache[api] = code }
         return code
+    }
+
+    /// 重新导入本地源后清掉旧缓存，下次读新文件。
+    static func forgetScript(api: String) {
+        cacheQueue.sync { scriptCache.removeValue(forKey: api) }
     }
 
     /// 刷新订阅时清掉已缓存的 PY 脚本：接口里新加的源、或改过的脚本，下次用时重新拉，不吃旧缓存。
