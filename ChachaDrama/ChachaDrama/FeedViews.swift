@@ -508,7 +508,7 @@ struct FeedCell: View {
     }
 
     var body: some View {
-        GeometryReader { _ in
+        GeometryReader { geo in
             ZStack {
                 PlayerLayerView(player: player.player, gravity: player.gravity)
                     .ignoresSafeArea()
@@ -670,6 +670,9 @@ struct FeedCell: View {
                     .padding(.bottom, 120)
                 }
             }
+            .frame(width: feedColumnWidth(geo.size))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
         }
         .gesture(
             DragGesture(minimumDistance: 30)
@@ -684,6 +687,11 @@ struct FeedCell: View {
         .fullScreenCover(isPresented: $isFullScreen) {
             FullScreenPlayerView(vm: vm, player: player)
         }
+    }
+
+    /// iPad / 横屏宽屏：竖屏视频居中成一列（9:16），两侧黑边，按钮和信息都在列内。
+    private func feedColumnWidth(_ size: CGSize) -> CGFloat {
+        size.width > 700 ? min(size.width, size.height * 9.0 / 16.0) : size.width
     }
 
     private func formatTime(_ s: Double) -> String {
@@ -864,7 +872,7 @@ struct EpisodeSheet: View {
                     .padding(.vertical, 8)
                     if det.lines.indices.contains(vm.lineIdx) {
                         ScrollView {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 8) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], spacing: 8) {
                                 ForEach(det.lines[vm.lineIdx].episodes) { ep in
                                     Button("\(ep.index + 1)") {
                                         vm.jumpToEpisode(ep.index)
