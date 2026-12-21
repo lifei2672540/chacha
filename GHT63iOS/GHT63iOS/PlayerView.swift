@@ -201,7 +201,7 @@ final class PlayerModel: ObservableObject {
             return
         }
         ErrorLog.append("播放 \(group.name) - \(currentEp.title) 源\(currentSourceIdx) 线\(currentLineIdx) \(url.absoluteString)")
-        playURL(url, headers: nil)
+        playURL(url, headers: isEmby ? EmbyApi.playHeaders(group: group) : nil)
     }
 
     /// TG 边下边播：1.2.6 的先下载完再播能播，但长视频要等整部下完。

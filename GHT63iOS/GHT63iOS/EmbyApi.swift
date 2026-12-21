@@ -30,7 +30,15 @@ enum EmbyApi {
 
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
     private static var authHeader: String {
-        "MediaBrowser Client=\"GHT63iOS\", Device=\"iPhone\", DeviceId=\"ght63ios\", Version=\"1.0.0\""
+        var h = "MediaBrowser Client=\"GHT63iOS\", Device=\"iPhone\", DeviceId=\"ght63ios\", Version=\"1.0.0\""
+        if !token.isEmpty { h += ", Token=\"\(token)\"" }
+        return h
+    }
+
+    /// 播放请求头：Jellyfin 新版只认 Authorization 头里的 Token，旧的 api_key 参数会被拒；
+    /// Emby 两种都认，所以两个头都带，Emby/Jellyfin 通吃。
+    static func playHeaders(group: VodGroup) -> [String: String] {
+        ["Authorization": "MediaBrowser Client=\"GHT63iOS\", Device=\"iPhone\", DeviceId=\"ght63ios\", Version=\"1.0.0\", Token=\"\(group.embyToken)\""]
     }
 
     private static func req(_ path: String, method: String = "GET", body: Any? = nil, authed: Bool = true) -> URLRequest? {
@@ -38,7 +46,10 @@ enum EmbyApi {
         var r = URLRequest(url: url, timeoutInterval: 30)
         r.httpMethod = method
         r.setValue(ua, forHTTPHeaderField: "User-Agent")
-        if authed { r.setValue(authHeader, forHTTPHeaderField: "X-Emby-Authorization") }
+        if authed {
+            r.setValue(authHeader, forHTTPHeaderField: "X-Emby-Authorization")
+            r.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        }
         if let body = body {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try? JSONSerialization.data(withJSONObject: body)
