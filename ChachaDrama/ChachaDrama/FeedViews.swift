@@ -649,6 +649,10 @@ struct FeedCell: View {
                     .padding(.bottom, 36)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .opacity(vm.isBinge && player.isPlaying ? 0 : 1)
+                .allowsHitTesting(!(vm.isBinge && player.isPlaying))
+                .animation(.easeInOut(duration: 0.25), value: player.isPlaying)
+                .animation(.easeInOut(duration: 0.25), value: vm.isBinge)
                 // 左下毛玻璃信息卡：剧名一行 + 集数一行 + 合集/追剧双胶囊
                 VStack(alignment: .leading, spacing: 7) {
                     Text(drama.name).font(.title3).bold().lineLimit(1).foregroundColor(.white)
@@ -697,6 +701,10 @@ struct FeedCell: View {
                 .padding(.leading, 14)
                 .padding(.bottom, 42)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .opacity(vm.isBinge && player.isPlaying ? 0 : 1)
+                .allowsHitTesting(!(vm.isBinge && player.isPlaying))
+                .animation(.easeInOut(duration: 0.25), value: player.isPlaying)
+                .animation(.easeInOut(duration: 0.25), value: vm.isBinge)
                 // 进度条（可拖动/点按快进快退）：拖动时显示目标时间，松手跳到该位置。
                 VStack(spacing: 4) {
                     Spacer()
