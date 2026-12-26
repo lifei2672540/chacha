@@ -14,18 +14,27 @@ struct ChachaDramaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $tabSelection) {
-                FeedView(vm: feedVM, tabSelection: $tabSelection)
-                    .tabItem { Label("首页", systemImage: "house") }
-                    .tag(0)
-                TheaterView(vm: feedVM, tabSelection: $tabSelection)
-                    .tabItem { Label("剧场", systemImage: "film") }
-                    .tag(1)
-                SettingsView()
-                    .tabItem { Label("我的", systemImage: "person") }
-                    .tag(2)
+            // 1.2.11 自定义悬浮底栏：视频区域只到进度条为止，底栏在视频下方独立占位，不再压住画面；
+            // 进入合集（isBinge）后底栏自动隐藏、视频全屏。三个页面常驻 ZStack 只切显隐，状态不丢。
+            VStack(spacing: 0) {
+                ZStack {
+                    FeedView(vm: feedVM, tabSelection: $tabSelection)
+                        .opacity(tabSelection == 0 ? 1 : 0)
+                        .allowsHitTesting(tabSelection == 0)
+                    TheaterView(vm: feedVM, tabSelection: $tabSelection)
+                        .opacity(tabSelection == 1 ? 1 : 0)
+                        .allowsHitTesting(tabSelection == 1)
+                    SettingsView()
+                        .opacity(tabSelection == 2 ? 1 : 0)
+                        .allowsHitTesting(tabSelection == 2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !(tabSelection == 0 && feedVM.isBinge) {
+                    bottomBar
+                }
             }
-            .tint(.orange)
+            .background(Color.black)
+            .tint(Color.chachaTeal)
             .preferredColorScheme(.dark)
             .alert("导入 PY 源", isPresented: Binding(
                 get: { pyImportMessage != nil },
@@ -38,7 +47,22 @@ struct ChachaDramaApp: App {
             .onOpenURL { url in
                 // PY 源分享导入（1.2.9）：文件 App 长按 .py → 共享 → 茶茶短剧，
                 // 当场导入、弹窗确认、切到剧场（换源里排最前面）。
-                guard url.pathExtension.lowercased() == "py" else { return }
+                // 备份 JSON（1.2.11）：长按导出的 chacha-py-sources.json → 共享 → 茶茶短剧，
+                // 一键全部导入（同名覆盖）；不是本格式的 JSON 不处理。
+                let ext = url.pathExtension.lowercased()
+                if ext == "json" {
+                    do {
+                        let r = try LocalPy.importBackupFile(at: url)
+                        pyImportMessage = r.fail == 0
+                            ? "已一键导入 \(r.ok) 个 PY 源，在剧场换源里选（排在最前面）。"
+                            : "已导入 \(r.ok) 个 PY 源，失败 \(r.fail) 个（其余不受影响）。"
+                        tabSelection = 1
+                    } catch {
+                        pyImportMessage = "备份导入失败：\(error)"
+                    }
+                    return
+                }
+                guard ext == "py" else { return }
                 do {
                     let src = try LocalPy.importPyFile(at: url)
                     pyImportMessage = "已导入 PY 源「\(src.displayName)」，在剧场换源里选它（排在最前面）。"
@@ -49,4 +73,36 @@ struct ChachaDramaApp: App {
             }
         }
     }
+
+    /// 悬浮毛玻璃胶囊底栏：左右只留 8pt 边距贴边拉长，三等分，选中项青色胶囊填充。
+    private var bottomBar: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { idx in
+                Button(action: { tabSelection = idx }) {
+                    Text(["首页", "剧场", "我的"][idx])
+                        .font(.subheadline)
+                        .bold(tabSelection == idx)
+                        .foregroundColor(tabSelection == idx ? Color(red: 0.03, green: 0.13, blue: 0.12) : .white.opacity(0.85))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(tabSelection == idx ? Color.chachaTeal : Color.clear)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .background(Color(white: 0.07).opacity(0.92))
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .background(Color.black)
+    }
+}
+
+extension Color {
+    /// 1.2.11 设计稿主色（青）。
+    static let chachaTeal = Color(red: 0.08, green: 0.84, blue: 0.78)
 }

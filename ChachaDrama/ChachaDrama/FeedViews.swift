@@ -337,7 +337,10 @@ struct FeedView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            topBar
+            // 进入合集后全屏适配：顶栏和底栏都隐藏，视频铺满；左上角悬浮返回钮退出合集。
+            if !vm.isBinge {
+                topBar
+            }
             ZStack {
                 switch vm.topTab {
                 case .recommend:
@@ -370,45 +373,69 @@ struct FeedView: View {
     }
 
     private var topBar: some View {
-        HStack {
-            if vm.isBinge {
-                Button(action: { vm.exitBinge() }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                        Text("推荐").lineLimit(1)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Menu {
+                    Button(action: { tabSelection = 1 }) {
+                        Label("换源（剧场）", systemImage: "arrow.left.arrow.right")
                     }
-                }
-                .foregroundColor(.white)
-            } else {
-                Button(action: { tabSelection = 1 }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "line.3.horizontal")
-                        Text(vm.source?.displayName ?? "换源").lineLimit(1)
+                    Button(action: { vm.topTab = .tg }) {
+                        Label("TG 采集站", systemImage: "paperplane")
                     }
+                } label: {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 36)
                 }
-                .foregroundColor(.white)
-            }
-            Spacer()
-            HStack(spacing: 20) {
-                ForEach(TopTab.allCases, id: \.self) { t in
-                    Button(t.rawValue) { vm.topTab = t }
-                        .foregroundColor(vm.topTab == t ? .white : .gray)
-                        .bold(vm.topTab == t)
-                        .overlay(alignment: .bottom) {
-                            if vm.topTab == t {
-                                Rectangle().fill(Color.orange).frame(height: 2).offset(y: 6)
+                Spacer()
+                HStack(spacing: 26) {
+                    ForEach(TopTab.allCases.filter { $0 != .tg }, id: \.self) { t in
+                        Button(t.rawValue) { vm.topTab = t }
+                            .font(.body)
+                            .foregroundColor(vm.topTab == t ? .white : .white.opacity(0.6))
+                            .bold(vm.topTab == t)
+                            .overlay(alignment: .bottom) {
+                                if vm.topTab == t {
+                                    Capsule().fill(Color.chachaTeal)
+                                        .frame(width: 20, height: 3).offset(y: 7)
+                                }
                             }
-                        }
+                    }
+                }
+                Spacer()
+                Button(action: { showSearchSheet = true }) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 36)
                 }
             }
-            Spacer()
-            Button(action: { showSearchSheet = true }) {
-                Image(systemName: "magnifyingglass")
+            // 源胶囊：点它去剧场换源（沿用现有切源逻辑）
+            Button(action: { tabSelection = 1 }) {
+                HStack(spacing: 7) {
+                    Text("源")
+                        .font(.caption2).bold()
+                        .foregroundColor(Color(red: 0.03, green: 0.13, blue: 0.12))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.chachaTeal)
+                        .clipShape(Capsule())
+                    Text(vm.source?.displayName ?? "选一个源")
+                        .font(.footnote).foregroundColor(.white).lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2).foregroundColor(.white.opacity(0.7))
+                }
+                .padding(.leading, 5).padding(.trailing, 12).padding(.vertical, 5)
+                .background(Color.black.opacity(0.45))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
             }
-            .foregroundColor(.white)
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .background(Color.black)
     }
 
     private var feedPager: some View {
@@ -432,6 +459,20 @@ struct FeedView: View {
                     Text("暂无内容").foregroundColor(.gray)
                     Button("去剧场选一个源") { tabSelection = 1 }.buttonStyle(.bordered)
                 }
+            }
+            if vm.isBinge {
+                Button(action: { vm.exitBinge() }) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Color.black.opacity(0.45))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.leading, 14)
+                .padding(.top, 10)
             }
             if let hint = vm.hint {
                 VStack {
@@ -534,24 +575,29 @@ struct FeedCell: View {
                     Image(systemName: "pause.fill").font(.system(size: 60))
                         .foregroundColor(.white.opacity(0.8))
                 }
-                // 右侧栏（不编点赞/评论数：PY 数据里没有，绝不造假数字）
+                // 右侧栏（不编点赞/评论数：PY 数据里没有，绝不造假数字，只带文字标签）
                 HStack {
                     Spacer()
-                    VStack(spacing: 24) {
+                    VStack(spacing: 22) {
                         Button(action: { store.toggleFavorite(drama: drama) }) {
-                            ZStack(alignment: .bottomTrailing) {
+                            ZStack(alignment: .bottom) {
                                 AsyncImage(url: URL(string: drama.pic)) { phase in
                                     if let img = phase.image {
                                         img.resizable().aspectRatio(contentMode: .fill)
                                     } else {
-                                        Color(white: 0.2)
+                                        Color.chachaTeal
                                     }
                                 }
-                                .frame(width: 48, height: 48)
+                                .frame(width: 52, height: 52)
                                 .clipShape(Circle())
-                                Image(systemName: store.isFavorite(drama: drama) ? "checkmark.circle.fill" : "plus.circle.fill")
-                                    .foregroundColor(store.isFavorite(drama: drama) ? .orange : .white)
-                                    .background(Color.black.clipShape(Circle()))
+                                .overlay(Circle().stroke(Color.chachaTeal, lineWidth: 2))
+                                Image(systemName: store.isFavorite(drama: drama) ? "checkmark" : "plus")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 20, height: 20)
+                                    .background(store.isFavorite(drama: drama) ? Color.chachaTeal : Color(red: 1, green: 0.18, blue: 0.33))
+                                    .clipShape(Circle())
+                                    .offset(y: 8)
                             }
                         }
                         .buttonStyle(.plain)
@@ -559,55 +605,97 @@ struct FeedCell: View {
                             if let ep = vm.currentEpisode { store.toggleLike(epId: ep.id) }
                         }) {
                             let liked = vm.currentEpisode.map { store.isLiked(epId: $0.id) } ?? false
-                            Image(systemName: liked ? "heart.fill" : "heart")
-                                .font(.system(size: 30))
-                                .foregroundColor(liked ? .red : .white)
+                            VStack(spacing: 3) {
+                                Image(systemName: liked ? "heart.fill" : "heart")
+                                    .font(.system(size: 30))
+                                    .foregroundColor(liked ? .red : .white)
+                                Text("点赞").font(.caption2).foregroundColor(.white)
+                            }
                         }
                         .buttonStyle(.plain)
                         Button(action: { showEpisodeSheet = true }) {
-                            Image(systemName: "ellipsis.bubble")
-                                .font(.system(size: 30))
-                                .foregroundColor(.white)
+                            VStack(spacing: 3) {
+                                Image(systemName: "ellipsis.bubble")
+                                    .font(.system(size: 30))
+                                    .foregroundColor(.white)
+                                Text("选集").font(.caption2).foregroundColor(.white)
+                            }
                         }
                         .buttonStyle(.plain)
                         if let ep = vm.currentEpisode {
                             ShareLink(item: "\(drama.name) 第\(ep.index + 1)集 \(ep.title)") {
-                                Image(systemName: "arrowshape.turn.up.forward")
-                                    .font(.system(size: 30))
-                                    .foregroundColor(.white)
+                                VStack(spacing: 3) {
+                                    Image(systemName: "arrowshape.turn.up.forward")
+                                        .font(.system(size: 30))
+                                        .foregroundColor(.white)
+                                    Text("分享").font(.caption2).foregroundColor(.white)
+                                }
                             }
+                        }
+                        if player.player != nil && player.error == nil {
+                            Button(action: { isFullScreen = true }) {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 46, height: 46)
+                                    .background(Color.black.opacity(0.45))
+                                    .clipShape(Circle())
+                                    .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.trailing, 12)
+                    .padding(.bottom, 36)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                // 底部信息
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(drama.name).font(.headline).bold().lineLimit(2).foregroundColor(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                // 左下毛玻璃信息卡：剧名一行 + 集数一行 + 合集/追剧双胶囊
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(drama.name).font(.title3).bold().lineLimit(1).foregroundColor(.white)
                     if let ep = vm.currentEpisode {
-                        Text("第\(ep.index + 1)集 | \(ep.title)")
-                            .font(.subheadline).foregroundColor(.white).lineLimit(1)
+                        Text("第\(ep.index + 1)集 · 更新至\(vm.detail?.lines.first?.episodes.count ?? 0)集")
+                            .font(.subheadline).foregroundColor(.white.opacity(0.85)).lineLimit(1)
                     }
                     if let det = vm.detail, !det.remarks.isEmpty {
                         Text(det.remarks).font(.caption)
-                            .foregroundColor(.white.opacity(0.8)).lineLimit(1)
+                            .foregroundColor(.white.opacity(0.75)).lineLimit(1)
                     }
-                    Button(action: {
-                        // 浏览时点合集 = 进入本剧（之后上下滑换本剧各集）；
-                        // 已在合集里再点 = 打开选集页挑集。
-                        if vm.isBinge { showEpisodeSheet = true } else { vm.enterBinge() }
-                    }) {
-                        HStack(spacing: 4) {
-                            Text("合集 · 更新至\(vm.detail?.lines.first?.episodes.count ?? 0)集")
-                            Image(systemName: "chevron.right").font(.caption)
+                    HStack(spacing: 10) {
+                        Button(action: {
+                            // 浏览时点合集 = 进入本剧全屏（之后上下滑换本剧各集）；
+                            // 已在合集里再点 = 打开选集页挑集。
+                            if vm.isBinge { showEpisodeSheet = true } else { vm.enterBinge() }
+                        }) {
+                            HStack(spacing: 4) {
+                                Text("合集 · 选集")
+                                Image(systemName: "chevron.right").font(.caption2)
+                            }
+                            .font(.subheadline).foregroundColor(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 9)
+                            .background(Color.white.opacity(0.08))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 1))
                         }
-                        .font(.subheadline).foregroundColor(.white)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.white.opacity(0.2)).cornerRadius(8)
+                        .buttonStyle(.plain)
+                        Button(action: { store.toggleFavorite(drama: drama) }) {
+                            Text(store.isFavorite(drama: drama) ? "已追剧" : "追剧")
+                                .font(.subheadline).bold()
+                                .foregroundColor(Color(red: 0.03, green: 0.13, blue: 0.12))
+                                .padding(.horizontal, 22).padding(.vertical, 9)
+                                .background(Color.chachaTeal)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .padding(.top, 3)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(16)
+                .frame(maxWidth: geo.size.width * 0.74, alignment: .leading)
+                .background(Color.black.opacity(0.55))
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                .padding(.leading, 14)
+                .padding(.bottom, 42)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 // 进度条（可拖动/点按快进快退）：拖动时显示目标时间，松手跳到该位置。
                 VStack(spacing: 4) {
@@ -620,9 +708,11 @@ struct FeedCell: View {
                     }
                     GeometryReader { barGeo in
                         ZStack(alignment: .leading) {
-                            Rectangle().fill(Color.white.opacity(0.3)).frame(height: 4)
-                            Rectangle().fill(Color.orange)
-                                .frame(width: barGeo.size.width * (seekFraction ?? player.progress), height: 4)
+                            Capsule().fill(Color.white.opacity(0.3)).frame(height: 3)
+                            Capsule().fill(Color.chachaTeal)
+                                .frame(width: barGeo.size.width * (seekFraction ?? player.progress), height: 3)
+                            Circle().fill(Color.chachaTeal).frame(width: 11, height: 11)
+                                .offset(x: barGeo.size.width * (seekFraction ?? player.progress) - 5)
                         }
                         .frame(height: 28)
                         .contentShape(Rectangle())
@@ -639,21 +729,6 @@ struct FeedCell: View {
                         )
                     }
                     .frame(height: 28)
-                }
-                // 全屏按钮（有视频且无报错时才显示）：点进全屏，横屏视频自动转横屏铺满，竖屏视频保持竖屏铺满。
-                if player.player != nil && player.error == nil {
-                    Button(action: { isFullScreen = true }) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 20))
-                            .foregroundColor(.white)
-                            .padding(8)
-                            .background(Color.black.opacity(0.5))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 44)
                 }
                 // 加载 / 失败
                 if player.loading {
@@ -771,9 +846,11 @@ struct FullScreenPlayerView: View {
                         }
                         GeometryReader { barGeo in
                             ZStack(alignment: .leading) {
-                                Rectangle().fill(Color.white.opacity(0.3)).frame(height: 4)
-                                Rectangle().fill(Color.orange)
-                                    .frame(width: barGeo.size.width * (seekFraction ?? player.progress), height: 4)
+                                Capsule().fill(Color.white.opacity(0.3)).frame(height: 3)
+                                Capsule().fill(Color.chachaTeal)
+                                    .frame(width: barGeo.size.width * (seekFraction ?? player.progress), height: 3)
+                                Circle().fill(Color.chachaTeal).frame(width: 11, height: 11)
+                                    .offset(x: barGeo.size.width * (seekFraction ?? player.progress) - 5)
                             }
                             .frame(height: 28)
                             .contentShape(Rectangle())
@@ -864,7 +941,7 @@ struct EpisodeSheet: View {
                                 let label = det.lines[li].label.isEmpty ? "线路\(li + 1)" : det.lines[li].label
                                 Button(label) { vm.setLine(li) }
                                     .buttonStyle(.bordered)
-                                    .tint(vm.lineIdx == li ? .orange : .gray)
+                                    .tint(vm.lineIdx == li ? Color.chachaTeal : .gray)
                             }
                         }
                         .padding(.horizontal)
@@ -879,7 +956,7 @@ struct EpisodeSheet: View {
                                         dismiss()
                                     }
                                     .buttonStyle(.bordered)
-                                    .tint(vm.epIdx == ep.index ? .orange : .gray)
+                                    .tint(vm.epIdx == ep.index ? Color.chachaTeal : .gray)
                                 }
                             }
                             .padding()
@@ -1069,11 +1146,11 @@ struct ResumeList: View {
                                         Text("第\(item.epIdx + 1)集 \(item.epTitle)")
                                             .font(.caption).foregroundColor(.gray).lineLimit(1)
                                         Text("已看 \(formatTime(item.time))")
-                                            .font(.caption).foregroundColor(.orange)
+                                            .font(.caption).foregroundColor(Color.chachaTeal)
                                     }
                                     Spacer()
                                     Image(systemName: "play.circle")
-                                        .font(.title2).foregroundColor(.orange)
+                                        .font(.title2).foregroundColor(Color.chachaTeal)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -1120,11 +1197,11 @@ struct CategoryBrowser: View {
                     HStack(spacing: 8) {
                         Button("全部") { Task { await pickCat("") } }
                             .buttonStyle(.bordered)
-                            .tint(selCat.isEmpty ? .orange : .gray)
+                            .tint(selCat.isEmpty ? Color.chachaTeal : .gray)
                         ForEach(vm.classes) { c in
                             Button(c.name) { Task { await pickCat(c.id) } }
                                 .buttonStyle(.bordered)
-                                .tint(selCat == c.id ? .orange : .gray)
+                                .tint(selCat == c.id ? Color.chachaTeal : .gray)
                         }
                     }
                     .padding(.horizontal)
