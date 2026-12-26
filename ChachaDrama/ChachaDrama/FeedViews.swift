@@ -551,7 +551,7 @@ struct FeedCell: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                PlayerLayerView(player: player.player, gravity: player.gravity)
+                PlayerLayerView(player: player.player, gravity: vm.isBinge ? .resizeAspect : player.gravity)
                     .ignoresSafeArea()
                 HStack(spacing: 0) {
                     tapHalf(isLeft: true)
