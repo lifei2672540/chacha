@@ -22,8 +22,8 @@ targets:
       path: ChachaDrama/Info.plist
       properties:
         CFBundleDisplayName: 茶茶短剧
-        CFBundleShortVersionString: 1.2.13
-        CFBundleVersion: "25"
+        CFBundleShortVersionString: 1.2.14
+        CFBundleVersion: "26"
         # 启动屏：没有它 iOS 会把 App 当老应用 letterbox（16 Pro Max 上只占半屏）
         UILaunchScreen: {}
         NSAppTransportSecurity:
@@ -45,7 +45,7 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - public.python-script
-          # PY 源备份一键导入（1.2.13）：文件 App 长按导出的 JSON → 共享 → 茶茶短剧
+          # PY 源备份一键导入（1.2.14）：文件 App 长按导出的 JSON → 共享 → 茶茶短剧
           - CFBundleTypeName: PY 源备份
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
