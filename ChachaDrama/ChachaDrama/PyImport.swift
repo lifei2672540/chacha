@@ -196,8 +196,7 @@ struct PyImportView: View {
     @State private var message: String?
     @State private var messageOK = false
     @State private var localSources: [PySource] = []
-    @State private var exportURL: URL?
-    @State private var showExporter = false
+    @State private var exportItem: PyExportItem?
     @State private var showImporter = false
     var body: some View {
         List {
@@ -270,10 +269,8 @@ struct PyImportView: View {
             }
         }
         .task { localSources = LocalPy.localSources() }
-        .sheet(isPresented: $showExporter) {
-            if let exportURL = exportURL {
-                PyShareSheet(items: [exportURL])
-            }
+        .sheet(item: $exportItem) { item in
+            PyShareSheet(items: [item.url])
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
             switch result {
@@ -292,8 +289,7 @@ struct PyImportView: View {
     }
     private func exportAll() {
         do {
-            exportURL = try LocalPy.exportBackupFile()
-            showExporter = true
+            exportItem = PyExportItem(url: try LocalPy.exportBackupFile())
         } catch {
             show("\(error)", ok: false)
         }
@@ -350,6 +346,11 @@ struct PyImportView: View {
 }
 
 /// 系统分享面板（导出备份文件用）：存到文件 App、发微信/AirDrop 都走它。
+struct PyExportItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 struct PyShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
