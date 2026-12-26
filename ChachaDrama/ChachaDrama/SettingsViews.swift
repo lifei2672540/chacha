@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 我的：订阅地址、内嵌 Python 版本、PY 自检、本地报错日志。
 struct SettingsView: View {
+    @ObservedObject var store = Store.shared
     @State private var subURLs = Store.shared.subURLs
     @State private var activeURL = Store.shared.subURL
     @State private var newURLText = ""
@@ -18,8 +19,28 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                // 头像区 + 真实统计（追剧=收藏数，导入源=本地 PY 数，最近观看=续播记录数）
+                HStack(spacing: 14) {
+                    Text("茶")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundColor(Color(red: 0.03, green: 0.13, blue: 0.12))
+                        .frame(width: 64, height: 64)
+                        .background(Color.chachaTeal)
+                        .clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("茶茶短剧").font(.title2).bold().foregroundColor(.white)
+                        Text("追剧 \(store.favorites.count) · 导入源 \(LocalPy.localSources().count) · 最近观看 \(store.resumes.count)")
+                            .font(.subheadline).foregroundColor(.gray)
+                    }
+                    Spacer()
+                }
+                HStack(spacing: 12) {
+                    statCard(value: store.favorites.count, label: "追剧")
+                    statCard(value: LocalPy.localSources().count, label: "导入源")
+                    statCard(value: store.resumes.count, label: "最近观看")
+                }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("订阅接口").font(.headline)
+                    sectionTitle("订阅接口", icon: "antenna.radiowaves.left.and.right")
                     ForEach(subURLs, id: \.self) { url in
                         HStack {
                             Button {
@@ -41,7 +62,7 @@ struct SettingsView: View {
                                 } label: {
                                     Image(systemName: "trash")
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.bordered).tint(Color.chachaTeal)
                             }
                         }
                     }
@@ -66,11 +87,11 @@ struct SettingsView: View {
                                 savedHint = "已添加并切换为当前接口"
                             }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.bordered).tint(Color.chachaTeal)
                         Button(refreshing ? "刷新中…" : "刷新订阅") {
                             Task { await refreshSubscription() }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.bordered).tint(Color.chachaTeal)
                         .disabled(refreshing)
                         Button("恢复默认") {
                             Store.shared.subURLs = [PyAPI.defaultSubscription]
@@ -78,7 +99,7 @@ struct SettingsView: View {
                             syncSubURLs()
                             savedHint = "已恢复默认 ok海豚订阅"
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.bordered).tint(Color.chachaTeal)
                     }
                     Text("点地址切换当前接口；刷新会重新拉当前接口并清掉已缓存的 PY 脚本，新加的源去剧场就能看到。")
                         .font(.caption).foregroundColor(.gray)
@@ -86,18 +107,26 @@ struct SettingsView: View {
                         Text(savedHint).font(.caption).foregroundColor(.gray)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("本地 PY 源").font(.headline)
+                    sectionTitle("本地 PY 源", icon: "arrow.down.circle.fill")
                     Button("导入 PY 文件") { showPyImport = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.bordered).tint(Color.chachaTeal)
                     Text("单独导入一个 py：粘贴链接下载或粘贴代码；也可以在文件 App 里长按 .py 文件 → 共享 → 茶茶短剧。导入的源排在剧场换源最前面，首页也先试它。")
                         .font(.caption).foregroundColor(.gray)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
                 .sheet(isPresented: $showPyImport) {
                     NavigationStack { PyImportView() }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Telegram 采集端").font(.headline)
+                    sectionTitle("Telegram 采集端", icon: "paperplane.fill")
                     TextField("采集端地址", text: $tgBase)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
@@ -111,9 +140,9 @@ struct SettingsView: View {
                             TgAPI.base = url
                             tgSavedHint = "已保存，去首页 TG 档位查看"
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.bordered).tint(Color.chachaTeal)
                         Button("扫码登录") { showTgAuth = true }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.bordered).tint(Color.chachaTeal)
                     }
                     Text("采集端跑在家里软路由上（默认 http://192.168.31.254:8899）；地址不对或服务没起，首页 TG 页会提示连不上。会话过期时在这里扫码重登，不用上路由器输验证码。")
                         .font(.caption).foregroundColor(.gray)
@@ -121,42 +150,58 @@ struct SettingsView: View {
                         Text(tgSavedHint).font(.caption).foregroundColor(.gray)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
                 .sheet(isPresented: $showTgAuth) { TgAuthView() }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("内嵌 Python").font(.headline)
+                    sectionTitle("内嵌 Python", icon: "cpu")
                     Text(PyRuntime.version).font(.caption).foregroundColor(.gray)
                         .lineLimit(2)
                     Text("与 GHT63 iOS 同款 BeeWare 3.11 内嵌解释器；扩展模块的加载情况见自检结果。")
                         .font(.caption).foregroundColor(.gray)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("PY 自检").font(.headline)
+                    sectionTitle("PY 自检", icon: "checkmark.shield.fill")
                     Button(testing ? "自检中…" : "开始自检") {
                         Task { await runSelfTest() }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.bordered).tint(Color.chachaTeal)
                     .disabled(testing)
                     if !selfTestResult.isEmpty {
                         Text(selfTestResult).font(.system(.caption, design: .monospaced))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("报错日志（本机）").font(.headline)
+                    sectionTitle("报错日志（本机）", icon: "doc.text.fill")
                     ScrollView {
                         Text(logText).font(.system(.caption, design: .monospaced))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 240)
                     HStack {
-                        Button("刷新") { logText = ErrorLog.read() }.buttonStyle(.bordered)
+                        Button("刷新") { logText = ErrorLog.read() }.buttonStyle(.bordered).tint(Color.chachaTeal)
                         Button("清空") {
                             ErrorLog.clear()
                             logText = "暂无日志"
-                        }.buttonStyle(.bordered)
-                        ShareLink(item: logText) { Text("分享") }.buttonStyle(.bordered)
+                        }.buttonStyle(.bordered).tint(Color.chachaTeal)
+                        ShareLink(item: logText) { Text("分享") }.buttonStyle(.bordered).tint(Color.chachaTeal)
                     }
                 }
-                Text("茶茶短剧 1.2.10（原生版）")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                Text("茶茶短剧 1.2.14（原生版）")
                     .font(.caption).foregroundColor(.gray)
                 Text("说明：本版接订阅里的 PY 源与 CMS 源（也可单独导入本地 py 源），另接家里 Telegram 采集端（首页 TG 档位：剧聚合、收藏、继续观看、频道管理、缺集补全、扫码登录）；要 Crypto/lxml 的源能不能跑，看上面自检里 Crypto.Cipher.AES / lxml.etree 两行（自签下扩展模块要转成框架才能加载）。")
                     .font(.caption).foregroundColor(.gray)
@@ -166,6 +211,29 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
         }
         .navigationTitle("我的")
+    }
+
+    private func sectionTitle(_ title: String, icon: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.subheadline)
+                .foregroundColor(Color.chachaTeal)
+                .frame(width: 28, height: 28)
+                .background(Color.chachaTeal.opacity(0.16))
+                .clipShape(Circle())
+            Text(title).font(.headline).foregroundColor(.white)
+        }
+    }
+
+    private func statCard(value: Int, label: String) -> some View {
+        VStack(spacing: 4) {
+            Text("\(value)").font(.title).bold().foregroundColor(Color.chachaTeal)
+            Text(label).font(.caption).foregroundColor(.gray)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .background(Color.white.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
     private func syncSubURLs() {
