@@ -166,7 +166,8 @@ enum LocalPy {
         return try importBackup(data: data)
     }
 
-    /// 文件名清洗：只留字母数字、中文和 -_.，其余换 -，保证 .py 结尾。    static func sanitizePyFileName(_ raw: String) -> String {
+    /// 文件名清洗：只留字母数字、中文和 -_.，其余换 -，保证 .py 结尾。
+    static func sanitizePyFileName(_ raw: String) -> String {
         var base = (raw as NSString).lastPathComponent
         if base.lowercased().hasSuffix(".py") { base = String(base.dropLast(3)) }
         var out = ""
