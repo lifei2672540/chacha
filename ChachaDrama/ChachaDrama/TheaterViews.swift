@@ -79,7 +79,7 @@ struct TheaterView: View {
                 Spacer()
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 14)], spacing: 18) {
                         ForEach(items) { d in
                             Button {
                                 vm.jumpTo(drama: d, source: d.source, inList: items)

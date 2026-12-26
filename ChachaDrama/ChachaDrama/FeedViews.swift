@@ -443,10 +443,10 @@ struct FeedView: View {
             if let drama = vm.currentDrama, vm.detail != nil {
                 FeedCell(vm: vm, player: vm.player, drama: drama, showEpisodeSheet: $showEpisodeSheet)
                 if vm.loadingDrama {
-                    ProgressView().tint(.white)
+                    LoadingCoverView(pic: drama.pic)
                 }
             } else if vm.loadingDrama {
-                ProgressView()
+                LoadingCoverView(pic: vm.currentDrama?.pic ?? "")
             } else if let err = vm.dramaError {
                 VStack(spacing: 12) {
                     Text(err).foregroundColor(.red).multilineTextAlignment(.center).padding()
@@ -740,7 +740,7 @@ struct FeedCell: View {
                 }
                 // 加载 / 失败
                 if player.loading {
-                    ProgressView().tint(.white)
+                    LoadingCoverView(pic: drama.pic)
                 } else if let err = player.error {
                     VStack(spacing: 10) {
                         Text(err).font(.caption).foregroundColor(.red)
@@ -933,6 +933,35 @@ struct FullScreenPlayerView: View {
     }
 }
 
+// MARK: - 加载状态：封面模糊背景 + 青色转圈，不黑屏；没封面退回纯转圈。
+
+struct LoadingCoverView: View {
+    var pic: String
+
+    var body: some View {
+        ZStack {
+            if !pic.isEmpty {
+                AsyncImage(url: URL(string: pic)) { phase in
+                    if let img = phase.image {
+                        img.resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        Color.black
+                    }
+                }
+                .blur(radius: 24)
+                .overlay(Color.black.opacity(0.45))
+                .clipped()
+            }
+            VStack(spacing: 14) {
+                ProgressView().tint(Color.chachaTeal).scaleEffect(1.4)
+                Text("加载中…").font(.subheadline).foregroundColor(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: - 选集（合集）
 
 struct EpisodeSheet: View {
@@ -956,15 +985,32 @@ struct EpisodeSheet: View {
                     }
                     .padding(.vertical, 8)
                     if det.lines.indices.contains(vm.lineIdx) {
+                        HStack {
+                            Text("选集").font(.headline).foregroundColor(.white)
+                            Spacer()
+                            Text("共 \(det.lines[vm.lineIdx].episodes.count) 集")
+                                .font(.subheadline).foregroundColor(.gray)
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 4)
                         ScrollView {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], spacing: 8) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 10) {
                                 ForEach(det.lines[vm.lineIdx].episodes) { ep in
-                                    Button("\(ep.index + 1)") {
+                                    let isCurrent = vm.epIdx == ep.index
+                                    let isWatched = Store.shared.progress(for: ep.id) > 0
+                                    Button {
                                         vm.jumpToEpisode(ep.index)
                                         dismiss()
+                                    } label: {
+                                        Text("\(ep.index + 1)")
+                                            .font(.subheadline).bold(isCurrent)
+                                            .foregroundColor(isCurrent ? Color(red: 0.03, green: 0.13, blue: 0.12) : (isWatched ? Color.white.opacity(0.45) : .white))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 10)
+                                            .background(isCurrent ? Color.chachaTeal : Color.white.opacity(isWatched ? 0.06 : 0.14))
+                                            .clipShape(Capsule())
                                     }
-                                    .buttonStyle(.bordered)
-                                    .tint(vm.epIdx == ep.index ? Color.chachaTeal : .gray)
+                                    .buttonStyle(.plain)
                                 }
                             }
                             .padding()
@@ -1297,20 +1343,29 @@ struct DramaCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AsyncImage(url: URL(string: drama.pic)) { phase in
-                if let img = phase.image {
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    Color(white: 0.2)
+            ZStack(alignment: .bottomLeading) {
+                AsyncImage(url: URL(string: drama.pic)) { phase in
+                    if let img = phase.image {
+                        img.resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        Color(white: 0.2)
+                    }
+                }
+                .frame(width: width, height: width * 1.4)
+                .clipped()
+                if !drama.remarks.isEmpty {
+                    Text(drama.remarks)
+                        .font(.caption2).bold()
+                        .foregroundColor(Color.chachaTeal)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.black.opacity(0.55))
                 }
             }
             .frame(width: width, height: width * 1.4)
-            .clipped()
-            .cornerRadius(8)
-            Text(drama.name).font(.caption).lineLimit(2).foregroundColor(.white)
-            if !drama.remarks.isEmpty {
-                Text(drama.remarks).font(.caption2).foregroundColor(.gray).lineLimit(1)
-            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            Text(drama.name).font(.caption).bold().lineLimit(2).foregroundColor(.white)
         }
         .frame(width: width)
     }
