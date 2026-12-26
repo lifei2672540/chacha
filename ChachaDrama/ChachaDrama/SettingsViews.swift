@@ -27,7 +27,7 @@ struct SettingsView: View {
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: url == activeURL ? "checkmark.circle.fill" : "circle")
-                                        .foregroundColor(url == activeURL ? .orange : .gray)
+                                        .foregroundColor(url == activeURL ? Color.chachaTeal : .gray)
                                     Text(url).font(.caption).lineLimit(2)
                                 }
                             }

@@ -48,7 +48,7 @@ struct TheaterView: View {
                     }
                 }
                 .buttonStyle(.bordered)
-                .tint(.orange)
+                .tint(Color.chachaTeal)
                 Spacer()
                 if loading { ProgressView() }
             }
@@ -58,11 +58,11 @@ struct TheaterView: View {
                     HStack(spacing: 8) {
                         Button("全部") { Task { await pickCat("") } }
                             .buttonStyle(.bordered)
-                            .tint(selCat.isEmpty ? .orange : .gray)
+                            .tint(selCat.isEmpty ? Color.chachaTeal : .gray)
                         ForEach(classes) { c in
                             Button(c.name) { Task { await pickCat(c.id) } }
                                 .buttonStyle(.bordered)
-                                .tint(selCat == c.id ? .orange : .gray)
+                                .tint(selCat == c.id ? Color.chachaTeal : .gray)
                         }
                     }
                     .padding(.horizontal)
@@ -249,7 +249,7 @@ struct SourcePickerSheet: View {
                                     .font(.caption2).foregroundColor(.gray)
                                 Spacer()
                                 if s.id == selSource?.id {
-                                    Image(systemName: "checkmark").foregroundColor(.orange)
+                                    Image(systemName: "checkmark").foregroundColor(Color.chachaTeal)
                                 }
                             }
                         }

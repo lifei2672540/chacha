@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 本地 PY 源（1.2.9，和茶茶点播 1.5.38 同款）：单独导入一个 py 文件，
 /// 存 Documents/pyspiders + UserDefaults 登记，api 记为 local://文件名，
@@ -84,8 +85,88 @@ enum LocalPy {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// 文件名清洗：只留字母数字、中文和 -_.，其余换 -，保证 .py 结尾。
-    static func sanitizePyFileName(_ raw: String) -> String {
+    // MARK: - 一键导出 / 一键导入全部手动源（备份文件单个 JSON）
+
+    /// 备份格式标识，导入时靠它认是不是本 App 导出的文件。
+    static let backupType = "chacha-py-sources-backup"
+
+    /// 把全部手动导入的源（名称、文件名、ext、代码全文）打包成一个 JSON。
+    /// 没有可导出的源时抛错，调用方提示用户。
+    static func exportBackupData() throws -> Data {
+        var sources: [[String: Any]] = []
+        for d in localSourcesRaw() {
+            guard let name = d["name"] as? String, let file = d["file"] as? String else { continue }
+            let path = localDir().appendingPathComponent(file)
+            guard let data = try? Data(contentsOf: path) else { continue }
+            var entry: [String: Any] = ["name": name, "file": file, "code": decodePyText(data)]
+            if let ext = d["ext"] as? String, !ext.isEmpty { entry["ext"] = ext }
+            sources.append(entry)
+        }
+        guard !sources.isEmpty else {
+            throw PySpider.PyError.bridge("还没有手动导入的 PY 源，没有可导出的")
+        }
+        let fmt = ISO8601DateFormatter()
+        let root: [String: Any] = [
+            "app": "chacha-drama",
+            "type": backupType,
+            "version": 1,
+            "exportedAt": fmt.string(from: Date()),
+            "sources": sources,
+        ]
+        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// 导出成临时文件给系统分享面板（存到文件 App / 发给自己都行）。
+    static func exportBackupFile() throws -> URL {
+        let data = try exportBackupData()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("chacha-py-sources.json")
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    /// 是不是本 App 导出的备份 JSON（分享导入入口靠它分流，不误吞别的 JSON）。
+    static func isBackupData(_ data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (root["type"] as? String) == backupType && (root["sources"] as? [[String: Any]]) != nil
+    }
+
+    /// 一键导入备份：逐个走现有 importPy（同名覆盖），一个坏不影响其他。
+    /// 返回 (成功数, 失败数)；格式不对直接抛错。
+    static func importBackup(data: Data) throws -> (ok: Int, fail: Int) {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (root["type"] as? String) == backupType,
+              let sources = root["sources"] as? [[String: Any]] else {
+            throw PySpider.PyError.bridge("这不是茶茶短剧导出的 PY 源备份文件")
+        }
+        var ok = 0
+        var fail = 0
+        for entry in sources {
+            guard let name = entry["name"] as? String,
+                  let code = entry["code"] as? String, !code.isEmpty else {
+                fail += 1
+                continue
+            }
+            let file = (entry["file"] as? String) ?? (name + ".py")
+            let ext = (entry["ext"] as? String) ?? ""
+            do {
+                _ = try importPy(name: name, fileName: file, code: code, ext: ext)
+                ok += 1
+            } catch {
+                fail += 1
+            }
+        }
+        return (ok, fail)
+    }
+
+    /// 分享导入备份文件（文件 App 长按导出的 JSON → 共享 → 茶茶短剧）。
+    static func importBackupFile(at url: URL) throws -> (ok: Int, fail: Int) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        return try importBackup(data: data)
+    }
+
+    /// 文件名清洗：只留字母数字、中文和 -_.，其余换 -，保证 .py 结尾。    static func sanitizePyFileName(_ raw: String) -> String {
         var base = (raw as NSString).lastPathComponent
         if base.lowercased().hasSuffix(".py") { base = String(base.dropLast(3)) }
         var out = ""
@@ -114,6 +195,9 @@ struct PyImportView: View {
     @State private var message: String?
     @State private var messageOK = false
     @State private var localSources: [PySource] = []
+    @State private var exportURL: URL?
+    @State private var showExporter = false
+    @State private var showImporter = false
     var body: some View {
         List {
             Section {
@@ -146,6 +230,17 @@ struct PyImportView: View {
                 Text("也可以在文件 App 里长按 .py 文件 → 共享 → 茶茶短剧，直接导入。")
                     .foregroundColor(.gray)
             }
+            Section {
+                Button("一键导出全部（\(localSources.count) 个）") { exportAll() }
+                    .foregroundColor(Color.chachaTeal)
+                Button("一键导入备份") { showImporter = true }
+                    .foregroundColor(Color.chachaTeal)
+            } header: {
+                Text("备份 / 恢复").foregroundColor(.gray)
+            } footer: {
+                Text("导出把全部手动导入的源打包成一个文件，存好后重装 App 一键导回，不用一个一个加。导入也可以在文件 App 里长按备份文件 → 共享 → 茶茶短剧。")
+                    .foregroundColor(.gray)
+            }
             if let message = message {
                 Section {
                     Text(message).foregroundColor(messageOK ? .green : .red)
@@ -174,6 +269,33 @@ struct PyImportView: View {
             }
         }
         .task { localSources = LocalPy.localSources() }
+        .sheet(isPresented: $showExporter) {
+            if let exportURL = exportURL {
+                PyShareSheet(items: [exportURL])
+            }
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url):
+                do {
+                    let r = try LocalPy.importBackupFile(at: url)
+                    localSources = LocalPy.localSources()
+                    show(r.fail == 0 ? "已一键导入 \(r.ok) 个 PY 源。" : "已导入 \(r.ok) 个，失败 \(r.fail) 个（其余不受影响）。", ok: r.fail == 0)
+                } catch {
+                    show("导入备份失败：\(error)", ok: false)
+                }
+            case .failure(let error):
+                show("没选上文件：\(error.localizedDescription)", ok: false)
+            }
+        }
+    }
+    private func exportAll() {
+        do {
+            exportURL = try LocalPy.exportBackupFile()
+            showExporter = true
+        } catch {
+            show("\(error)", ok: false)
+        }
     }
     private func importFromURL() async {
         let raw = urlText.trimmingCharacters(in: .whitespaces)
@@ -224,4 +346,13 @@ struct PyImportView: View {
         message = text
         messageOK = ok
     }
+}
+
+/// 系统分享面板（导出备份文件用）：存到文件 App、发微信/AirDrop 都走它。
+struct PyShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
