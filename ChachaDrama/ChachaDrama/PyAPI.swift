@@ -270,6 +270,8 @@ struct ResumeItem: Identifiable, Codable, Hashable {
     var epIdx: Int
     var epTitle: String
     var time: Double
+    /// 该集总时长（1.2.19 起记录，供卡片进度条用；旧记录无此键解码为 nil）。
+    var duration: Double? = nil
     var updatedAt: Date
     func toDrama() -> Drama {
         Drama(vodId: vodId, name: name, pic: pic, remarks: "",
@@ -284,6 +286,8 @@ final class Store: ObservableObject {
     @Published private(set) var favorites: [FavoriteDrama] = []
     /// 本轮检查确认有新集的收藏 id（只存内存，重启后重新检查；不落盘避免旧红点误报）。
     @Published private(set) var updatedFavoriteIds: Set<String> = []
+    /// 各有新集的剧新增了几集（当前集数 - 基线，1.2.19 新集直达列表用；与红点同生同灭）。
+    @Published private(set) var updatedEpisodeCounts: [String: Int] = [:]
     private var lastUpdateCheckAt: Date?
     private var updateCheckRunning = false
     @Published private(set) var liked: Set<String> = []
@@ -344,6 +348,7 @@ final class Store: ObservableObject {
     func toggleFavorite(drama: Drama, episodeCount: Int? = nil) {
         if let i = favorites.firstIndex(where: { $0.id == drama.id }) {
             updatedFavoriteIds.remove(drama.id)
+            updatedEpisodeCounts.removeValue(forKey: drama.id)
             favorites.remove(at: i)
         } else {
             let base = (episodeCount != nil && episodeCount! > 0) ? episodeCount : nil
@@ -370,10 +375,13 @@ final class Store: ObservableObject {
                 saveFavorites()
             }
             updatedFavoriteIds.remove(dramaId)
+            updatedEpisodeCounts.removeValue(forKey: dramaId)
         } else if count > base! {
             updatedFavoriteIds.insert(dramaId)
+            updatedEpisodeCounts[dramaId] = count - base!
         } else {
             updatedFavoriteIds.remove(dramaId)
+            updatedEpisodeCounts.removeValue(forKey: dramaId)
         }
     }
 
@@ -421,13 +429,15 @@ final class Store: ObservableObject {
     }
 
     /// 继续观看：只记看到 5 秒以上的集；同一集反复写只更新时间，不重复占位。
-    func saveResume(drama: Drama, lineIdx: Int, episode: DramaEpisode, time: Double) {
+    func saveResume(drama: Drama, lineIdx: Int, episode: DramaEpisode, time: Double, duration: Double? = nil) {
         guard time > 5, !episode.id.isEmpty else { return }
         let item = ResumeItem(id: episode.id, vodId: drama.vodId, dramaId: drama.id,
                               name: drama.name, pic: drama.pic,
                               sourceApi: drama.source.api, sourceName: drama.source.name,
                               sourceExt: drama.source.ext, lineIdx: lineIdx, epIdx: episode.index,
-                              epTitle: episode.title, time: time, updatedAt: Date())
+                              epTitle: episode.title, time: time,
+                              duration: (duration != nil && duration! > 0) ? duration : nil,
+                              updatedAt: Date())
         if let i = resumes.firstIndex(where: { $0.id == item.id }) {
             resumes[i] = item
         } else {
@@ -435,6 +445,26 @@ final class Store: ObservableObject {
         }
         resumes = Array(resumes.prefix(20))
         saveResumes()
+    }
+    /// 卡片进度条（1.2.19）：优先最近一集的真实进度（秒/时长，时长 1.2.19 起才记录）；
+    /// 没有时长就用已看集数/追剧基线总集数；都没有返回 nil（不显示，不编）。
+    func cardProgress(dramaId: String) -> Double? {
+        if let r = resumes.first(where: { $0.dramaId == dramaId }) {
+            if let dur = r.duration, dur > 0 {
+                return min(max(r.time / dur, 0), 1)
+            }
+            if let total = favorites.first(where: { $0.id == dramaId })?.lastKnownEpisodeCount,
+               total > 0, r.epIdx > 0 {
+                return min(Double(r.epIdx) / Double(total), 1)
+            }
+            return nil
+        }
+        // 没续播记录但有逐集进度：有进度的集数 / 基线总集数。
+        if let total = favorites.first(where: { $0.id == dramaId })?.lastKnownEpisodeCount, total > 0 {
+            let watched = progress.keys.filter { $0.hasPrefix(dramaId + "|") }.count
+            if watched > 0 { return min(Double(watched) / Double(total), 1) }
+        }
+        return nil
     }
     func removeResume(id: String) {
         resumes.removeAll { $0.id == id }

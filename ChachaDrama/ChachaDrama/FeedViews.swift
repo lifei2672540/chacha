@@ -298,6 +298,19 @@ final class FeedViewModel: ObservableObject {
     }
 
     /// 从“继续观看”点进来：直接进合集，恢复到当时那条线路、那一集，播到上次的进度。
+    /// 新集直达（1.2.19）：点进有新集的追剧，定位到第一集新集（基线集数 = 新集的 0 起序号）；
+    /// 没基线就定位最新集。走单部剧合集路径，详情加载成功后红点自动清。
+    func jumpToUpdated(_ fav: FavoriteDrama) {
+        let d = fav.toDrama()
+        if let base = fav.lastKnownEpisodeCount, base > 0 {
+            pendingResumeLine = 0
+            pendingResumeEp = base
+        } else {
+            gotoLast = true
+        }
+        jumpTo(drama: d, source: d.source, inList: nil)
+    }
+
     func jumpToResume(_ item: ResumeItem) {
         let d = item.toDrama()
         pendingResumeLine = item.lineIdx
@@ -521,6 +534,8 @@ struct FeedCell: View {
     @State private var isFullScreen = false
     /// 切剧过渡（1.2.15）：换剧时信息卡/右侧栏先隐后淡入，不碰播放器层。
     @State private var cellFade: Double = 1
+    /// 封面氛围光（1.2.19）：当前剧封面主色，边缘低透明度晕染；取色后台做、按封面缓存。
+    @State private var ambience: Color = .clear
 
     /// 左右两半屏的手势区：单击暂停/续播，双击左右快进/快退 10 秒，长按 2 倍速。
     /// 单击和双击都挂在同一半屏上，系统自己区分；长按松手后屏蔽一次单击，防误暂停。
@@ -562,13 +577,26 @@ struct FeedCell: View {
             ZStack {
                 PlayerLayerView(player: player.player, gravity: vm.isBinge ? .resizeAspect : player.gravity)
                     .ignoresSafeArea()
+                // 氛围光：封面主色从上下边缘晕进来，不挡手势、不压画面中心。
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [ambience.opacity(0.38), Color.clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 190)
+                    Spacer()
+                    LinearGradient(colors: [Color.clear, ambience.opacity(0.30)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 220)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 0.6), value: ambience)
                 HStack(spacing: 0) {
                     tapHalf(isLeft: true)
                     tapHalf(isLeft: false)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if fastForward {
-                    Text("2× 快进中").font(.subheadline).bold().foregroundColor(.white)
+                    Text("2.0x").font(.subheadline).bold().foregroundColor(.white)
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(Color.black.opacity(0.7)).cornerRadius(8)
                         .padding(.top, 90)
@@ -659,6 +687,19 @@ struct FeedCell: View {
                                 }
                             }
                         }
+                        if PiPManager.shared.isSupported && player.player != nil && player.error == nil {
+                            Button(action: { PiPManager.shared.start() }) {
+                                Image(systemName: "pip.enter")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
+                                    .frame(width: 46, height: 46)
+                                    .background(Color.black.opacity(0.45))
+                                    .clipShape(Circle())
+                                    .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
                         if player.player != nil && player.error == nil {
                             Button(action: { isFullScreen = true }) {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -730,7 +771,7 @@ struct FeedCell: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 20))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(ambience == .clear ? Color.white.opacity(0.18) : ambience.opacity(0.55), lineWidth: 1))
                 .padding(.leading, 14)
                 .padding(.bottom, 42)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -819,6 +860,11 @@ struct FeedCell: View {
         .fullScreenCover(isPresented: $isFullScreen) {
             FullScreenPlayerView(vm: vm, player: player)
         }
+        .task(id: drama.pic) {
+            if let c = await CoverColor.shared.color(for: drama.pic) {
+                withAnimation(.easeInOut(duration: 0.6)) { ambience = c }
+            }
+        }
         .onChange(of: drama.id) { _ in
             cellFade = 0
             DispatchQueue.main.async {
@@ -901,6 +947,22 @@ struct FullScreenPlayerView: View {
                             Text("\(formatTime(player.currentTime)) / \(formatTime(player.duration))")
                                 .font(.caption).foregroundColor(.white)
                             Spacer()
+                            Menu {
+                                ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { r in
+                                    Button(action: { player.setRate(r); scheduleHide() }) {
+                                        if player.playbackRate == r {
+                                            Label(rateLabel(r), systemImage: "checkmark")
+                                        } else {
+                                            Text(rateLabel(r))
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text(rateLabel(player.playbackRate))
+                                    .font(.subheadline).bold().foregroundColor(.white)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Color.black.opacity(0.5)).clipShape(Capsule())
+                            }
                             Button(action: { player.seekBy(seconds: 10); scheduleHide() }) {
                                 Image(systemName: "goforward.10")
                                     .font(.system(size: 26)).foregroundColor(.white)
@@ -988,6 +1050,10 @@ struct FullScreenPlayerView: View {
     }
 }
 
+func rateLabel(_ r: Float) -> String {
+    r == 1 ? "1.0x" : String(format: "%gx", Double(r))
+}
+
 // MARK: - 加载状态：封面模糊背景 + 青色转圈，不黑屏；没封面退回纯转圈。
 
 struct LoadingCoverView: View {
@@ -1021,6 +1087,7 @@ struct LoadingCoverView: View {
 
 struct EpisodeSheet: View {
     @ObservedObject var vm: FeedViewModel
+    @ObservedObject var downloads = DownloadManager.shared
     @Environment(\.dismiss) var dismiss
     /// 剧情介绍展开状态（1.2.18）：默认 3 行，点「展开」看全文。
     @State private var introExpanded = false
@@ -1105,6 +1172,41 @@ struct EpisodeSheet: View {
                         .padding(.horizontal)
                         .padding(.top, 8)
                     }
+                    // 倍速选择（1.2.19）：记住选择，切集/切剧保持；长按屏幕仍是临时 2.0x。
+                    HStack(spacing: 8) {
+                        Text("倍速").font(.subheadline).foregroundColor(.gray)
+                        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { r in
+                            Button(rateLabel(r)) { vm.player.setRate(r) }
+                                .buttonStyle(.bordered)
+                                .tint(vm.player.playbackRate == r ? Color.chachaTeal : .gray)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    HStack(spacing: 8) {
+                        if let drama = vm.currentDrama, let ep = vm.currentEpisode,
+                           det.lines.indices.contains(vm.lineIdx) {
+                            if downloads.isDownloaded(epId: ep.id) {
+                                Label("本集已下载", systemImage: "checkmark.circle.fill")
+                                    .font(.caption).foregroundColor(Color.chachaTeal)
+                            } else if let p = downloads.pendingState(epId: ep.id), p.failed == nil {
+                                Text("下载中 \(Int(p.progress * 100))%")
+                                    .font(.caption).foregroundColor(.gray)
+                            } else {
+                                Button {
+                                    downloads.start(drama: drama,
+                                                    lineLabel: det.lines[vm.lineIdx].label,
+                                                    episode: ep)
+                                } label: {
+                                    Label("下载当前集", systemImage: "arrow.down.circle")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered).tint(Color.chachaTeal)
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(det.lines.indices, id: \.self) { li in
@@ -1135,6 +1237,31 @@ struct EpisodeSheet: View {
                                             .clipShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
+                                    .overlay(alignment: .topTrailing) {
+                                        if downloads.isDownloaded(epId: ep.id) {
+                                            Image(systemName: "arrow.down.circle.fill")
+                                                .font(.caption2).foregroundColor(Color.chachaTeal)
+                                                .offset(x: 3, y: -3)
+                                        } else if downloads.pendingState(epId: ep.id) != nil {
+                                            Image(systemName: "arrow.down.circle")
+                                                .font(.caption2).foregroundColor(.gray)
+                                                .offset(x: 3, y: -3)
+                                        }
+                                    }
+                                    .contextMenu {
+                                        if downloads.isDownloaded(epId: ep.id) {
+                                            Label("已下载，去「我的-离线下载」看",
+                                                  systemImage: "checkmark.circle.fill")
+                                        } else if let drama = vm.currentDrama {
+                                            Button {
+                                                downloads.start(drama: drama,
+                                                                lineLabel: det.lines[vm.lineIdx].label,
+                                                                episode: ep)
+                                            } label: {
+                                                Label("下载本集", systemImage: "arrow.down.circle")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             .padding()
@@ -1544,6 +1671,7 @@ struct CategoryBrowser: View {
 struct DramaCard: View {
     var drama: Drama
     var width: CGFloat = 110
+    @ObservedObject var store = Store.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1565,6 +1693,17 @@ struct DramaCard: View {
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.black.opacity(0.55))
+                }
+                // 卡片进度条（1.2.19）：真实观看进度才显示，没有就不显示。
+                if let frac = store.cardProgress(dramaId: drama.id), frac > 0.01 {
+                    VStack {
+                        Spacer()
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Color.white.opacity(0.25)).frame(height: 3)
+                            Rectangle().fill(Color.chachaTeal)
+                                .frame(width: width * frac, height: 3)
+                        }
+                    }
                 }
             }
             .frame(width: width, height: width * 1.4)
@@ -1668,5 +1807,36 @@ extension View {
         } preview: {
             DramaPreviewView(drama: drama)
         }
+    }
+}
+
+
+// MARK: - 封面主色（1.2.19 氛围光）：后台下载封面降采样取平均色，按地址缓存；失败返回 nil 不晕染。
+
+actor CoverColor {
+    static let shared = CoverColor()
+    private var cache: [String: Color] = [:]
+
+    func color(for pic: String) async -> Color? {
+        if pic.isEmpty { return nil }
+        if let c = cache[pic] { return c }
+        guard let url = URL(string: pic),
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let img = UIImage(data: data) else { return nil }
+        let c = Self.averageColor(img)
+        if let c = c { cache[pic] = c }
+        return c
+    }
+
+    private static func averageColor(_ image: UIImage) -> Color? {
+        // 画进 1x1 上下文即得平均色，便宜且够用。
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        guard let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8,
+                                  bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let cg = image.cgImage else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Color(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255,
+                     blue: Double(pixel[2]) / 255)
     }
 }

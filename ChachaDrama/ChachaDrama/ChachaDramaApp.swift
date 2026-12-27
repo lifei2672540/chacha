@@ -7,6 +7,9 @@ struct ChachaDramaApp: App {
     @State private var tabSelection = 0
     /// PY 源分享导入的结果弹窗（1.2.9）：非空就弹，关掉清回 nil。
     @State private var pyImportMessage: String?
+    /// 底栏弹跳（1.2.19）：被点的那格图标 spring 弹一下。
+    @State private var bounceIdx: Int?
+    @State private var bounceScale: CGFloat = 1
 
     init() {
         PyRuntime.start()
@@ -25,7 +28,7 @@ struct ChachaDramaApp: App {
                     TheaterView(vm: feedVM, tabSelection: $tabSelection)
                         .opacity(tabSelection == 1 ? 1 : 0)
                         .allowsHitTesting(tabSelection == 1)
-                    SettingsView(isActive: tabSelection == 2)
+                    SettingsView(isActive: tabSelection == 2, vm: feedVM, tabSelection: $tabSelection)
                         .opacity(tabSelection == 2 ? 1 : 0)
                         .allowsHitTesting(tabSelection == 2)
                 }
@@ -80,7 +83,18 @@ struct ChachaDramaApp: App {
     private var bottomBar: some View {
         HStack(spacing: 4) {
             ForEach(0..<3, id: \.self) { idx in
-                Button(action: { tabSelection = idx }) {
+                Button(action: {
+                    tabSelection = idx
+                    bounceIdx = idx
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.45)) {
+                        bounceScale = 1.18
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) {
+                            bounceScale = 1
+                        }
+                    }
+                }) {
                     Text(["首页", "剧场", "我的"][idx])
                         .overlay(alignment: .topTrailing) {
                             if idx == 2 && store.updatedFavoriteCount > 0 {
@@ -95,6 +109,7 @@ struct ChachaDramaApp: App {
                         }
                         .font(.subheadline)
                         .bold(tabSelection == idx)
+                        .scaleEffect(bounceIdx == idx ? bounceScale : 1)
                         .foregroundColor(tabSelection == idx ? Color(red: 0.03, green: 0.13, blue: 0.12) : .white.opacity(0.85))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
