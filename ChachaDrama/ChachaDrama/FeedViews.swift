@@ -444,9 +444,11 @@ struct FeedView: View {
                 FeedCell(vm: vm, player: vm.player, drama: drama, showEpisodeSheet: $showEpisodeSheet)
                 if vm.loadingDrama {
                     LoadingCoverView(pic: drama.pic)
+                        .transition(.opacity)
                 }
             } else if vm.loadingDrama {
                 LoadingCoverView(pic: vm.currentDrama?.pic ?? "")
+                    .transition(.opacity)
             } else if let err = vm.dramaError {
                 VStack(spacing: 12) {
                     Text(err).foregroundColor(.red).multilineTextAlignment(.center).padding()
@@ -484,6 +486,7 @@ struct FeedView: View {
                 }
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: vm.loadingDrama)
     }
 }
 
@@ -505,6 +508,8 @@ struct FeedCell: View {
     @State private var flashTask: Task<Void, Never>?
     /// 全屏播放开关：弹出全屏播放页（同一 AVPlayer 换一层铺满），退出时转回竖屏。
     @State private var isFullScreen = false
+    /// 切剧过渡（1.2.15）：换剧时信息卡/右侧栏先隐后淡入，不碰播放器层。
+    @State private var cellFade: Double = 1
 
     /// 左右两半屏的手势区：单击暂停/续播，双击左右快进/快退 10 秒，长按 2 倍速。
     /// 单击和双击都挂在同一半屏上，系统自己区分；长按松手后屏蔽一次单击，防误暂停。
@@ -609,7 +614,9 @@ struct FeedCell: View {
                                 Image(systemName: liked ? "heart.fill" : "heart")
                                     .font(.system(size: 30))
                                     .foregroundColor(liked ? .red : .white)
+                                    .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
                                 Text("点赞").font(.caption2).foregroundColor(.white)
+                                    .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
                             }
                         }
                         .buttonStyle(.plain)
@@ -618,7 +625,9 @@ struct FeedCell: View {
                                 Image(systemName: "ellipsis.bubble")
                                     .font(.system(size: 30))
                                     .foregroundColor(.white)
+                                    .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
                                 Text("选集").font(.caption2).foregroundColor(.white)
+                                    .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
                             }
                         }
                         .buttonStyle(.plain)
@@ -628,7 +637,9 @@ struct FeedCell: View {
                                     Image(systemName: "arrowshape.turn.up.forward")
                                         .font(.system(size: 30))
                                         .foregroundColor(.white)
+                                        .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
                                     Text("分享").font(.caption2).foregroundColor(.white)
+                                        .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
                                 }
                             }
                         }
@@ -637,6 +648,7 @@ struct FeedCell: View {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                                     .font(.system(size: 18, weight: .semibold))
                                     .foregroundColor(.white)
+                                    .shadow(color: Color.black.opacity(0.45), radius: 4, x: 0, y: 2)
                                     .frame(width: 46, height: 46)
                                     .background(Color.black.opacity(0.45))
                                     .clipShape(Circle())
@@ -649,7 +661,7 @@ struct FeedCell: View {
                     .padding(.bottom, 36)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .opacity(vm.isBinge && player.isPlaying ? 0 : 1)
+                .opacity(vm.isBinge && player.isPlaying ? 0 : cellFade)
                 .allowsHitTesting(!(vm.isBinge && player.isPlaying))
                 .animation(.easeInOut(duration: 0.25), value: player.isPlaying)
                 .animation(.easeInOut(duration: 0.25), value: vm.isBinge)
@@ -695,33 +707,51 @@ struct FeedCell: View {
                 }
                 .padding(16)
                 .frame(maxWidth: geo.size.width * 0.74, alignment: .leading)
-                .background(Color.black.opacity(0.55))
+                .background {
+                    ZStack {
+                        Rectangle().fill(.ultraThinMaterial)
+                        Color.black.opacity(0.42)
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 20))
                 .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
                 .padding(.leading, 14)
                 .padding(.bottom, 42)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .opacity(vm.isBinge && player.isPlaying ? 0 : 1)
+                .opacity(vm.isBinge && player.isPlaying ? 0 : cellFade)
                 .allowsHitTesting(!(vm.isBinge && player.isPlaying))
                 .animation(.easeInOut(duration: 0.25), value: player.isPlaying)
                 .animation(.easeInOut(duration: 0.25), value: vm.isBinge)
                 // 进度条（可拖动/点按快进快退）：拖动时显示目标时间，松手跳到该位置。
                 VStack(spacing: 4) {
                     Spacer()
-                    if let f = seekFraction, player.duration > 0 {
-                        Text("\(formatTime(f * player.duration)) / \(formatTime(player.duration))")
-                            .font(.caption).foregroundColor(.white)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Color.black.opacity(0.7)).cornerRadius(6)
-                    }
                     GeometryReader { barGeo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.3)).frame(height: 3)
+                            Capsule().fill(Color.white.opacity(0.3))
+                                .frame(height: seekFraction != nil ? 6 : 3)
                             Capsule().fill(Color.chachaTeal)
-                                .frame(width: barGeo.size.width * (seekFraction ?? player.progress), height: 3)
-                            Circle().fill(Color.chachaTeal).frame(width: 11, height: 11)
-                                .offset(x: barGeo.size.width * (seekFraction ?? player.progress) - 5)
+                                .frame(width: barGeo.size.width * (seekFraction ?? player.progress),
+                                       height: seekFraction != nil ? 6 : 3)
+                            Circle().fill(Color.chachaTeal)
+                                .frame(width: seekFraction != nil ? 18 : 11,
+                                       height: seekFraction != nil ? 18 : 11)
+                                .overlay(Circle().stroke(Color.white.opacity(seekFraction != nil ? 0.9 : 0), lineWidth: 2))
+                                .offset(x: barGeo.size.width * (seekFraction ?? player.progress)
+                                        - (seekFraction != nil ? 9 : 5))
+                            if let f = seekFraction, player.duration > 0 {
+                                Text("\(formatTime(f * player.duration)) / \(formatTime(player.duration))")
+                                    .font(.caption).bold().foregroundColor(.white)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Color.black.opacity(0.82))
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                                    .fixedSize()
+                                    .offset(x: min(max(barGeo.size.width * f - 52, 0),
+                                                   max(barGeo.size.width - 104, 0)),
+                                            y: -38)
+                            }
                         }
+                        .animation(.easeInOut(duration: 0.15), value: seekFraction == nil)
                         .frame(height: 28)
                         .contentShape(Rectangle())
                         .gesture(
@@ -741,6 +771,7 @@ struct FeedCell: View {
                 // 加载 / 失败
                 if player.loading {
                     LoadingCoverView(pic: drama.pic)
+                        .transition(.opacity)
                 } else if let err = player.error {
                     VStack(spacing: 10) {
                         Text(err).font(.caption).foregroundColor(.red)
@@ -756,6 +787,7 @@ struct FeedCell: View {
             .frame(width: feedColumnWidth(geo.size))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
+            .animation(.easeInOut(duration: 0.25), value: player.loading)
         }
         .gesture(
             DragGesture(minimumDistance: 30)
@@ -769,6 +801,12 @@ struct FeedCell: View {
         )
         .fullScreenCover(isPresented: $isFullScreen) {
             FullScreenPlayerView(vm: vm, player: player)
+        }
+        .onChange(of: drama.id) { _ in
+            cellFade = 0
+            DispatchQueue.main.async {
+                withAnimation(.easeOut(duration: 0.25)) { cellFade = 1 }
+            }
         }
     }
 
