@@ -114,9 +114,17 @@ struct TheaterView: View {
                 ProgressView()
                 Spacer()
             } else if let error = error, items.isEmpty {
-                Spacer()
-                Text(error).foregroundColor(.red).padding()
-                Spacer()
+                EmptyStateView(icon: "exclamationmark.triangle",
+                               title: searching ? "搜索失败" : "加载失败",
+                               subtitle: error,
+                               buttonTitle: "重新加载") { Task { await loadTheaterHome() } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if items.isEmpty && !sources.isEmpty {
+                EmptyStateView(icon: searching ? "magnifyingglass" : "rectangle.stack",
+                               title: searching ? "没搜到相关短剧" : "暂无内容",
+                               subtitle: searching ? "换个词试试，或看看本站首页" : "这个源暂时没有返回内容",
+                               buttonTitle: "回本站首页") { Task { await loadTheaterHome() } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 14)], spacing: 18) {
@@ -128,6 +136,10 @@ struct TheaterView: View {
                                 DramaCard(drama: d)
                             }
                             .buttonStyle(.plain)
+                            .dramaPreview(drama: d) {
+                                vm.jumpTo(drama: d, source: d.source, inList: items)
+                                tabSelection = 0
+                            }
                         }
                     }
                     .padding()

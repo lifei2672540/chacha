@@ -338,6 +338,8 @@ struct FeedView: View {
     @Binding var tabSelection: Int
     @State private var showEpisodeSheet = false
     @State private var showSearchSheet = false
+    /// 顶部 Tab 青色下划线滑动动画（1.2.17）：matchedGeometryEffect 让下划线在档位间滑过去。
+    @Namespace private var tabUnderlineNS
 
     var body: some View {
         VStack(spacing: 0) {
@@ -353,6 +355,8 @@ struct FeedView: View {
                     FavoritesGrid(onPick: { f in
                         let s = PySource(name: f.sourceName, api: f.sourceApi, ext: f.sourceExt)
                         vm.jumpTo(drama: f.toDrama(), source: s, inList: nil)
+                    }, onBrowse: {
+                        withAnimation(.easeInOut(duration: 0.25)) { vm.topTab = .recommend }
                     })
                 case .category:
                     CategoryBrowser(vm: vm, onPick: { d, list in
@@ -395,18 +399,22 @@ struct FeedView: View {
                 Spacer()
                 HStack(spacing: 26) {
                     ForEach(TopTab.allCases.filter { $0 != .tg }, id: \.self) { t in
-                        Button(t.rawValue) { vm.topTab = t }
-                            .font(.body)
-                            .foregroundColor(vm.topTab == t ? .white : .white.opacity(0.6))
-                            .bold(vm.topTab == t)
-                            .overlay(alignment: .bottom) {
-                                if vm.topTab == t {
-                                    Capsule().fill(Color.chachaTeal)
-                                        .frame(width: 20, height: 3).offset(y: 7)
-                                }
+                        Button(t.rawValue) {
+                            withAnimation(.easeInOut(duration: 0.25)) { vm.topTab = t }
+                        }
+                        .font(.body)
+                        .foregroundColor(vm.topTab == t ? .white : .white.opacity(0.6))
+                        .bold(vm.topTab == t)
+                        .overlay(alignment: .bottom) {
+                            if vm.topTab == t {
+                                Capsule().fill(Color.chachaTeal)
+                                    .frame(width: 20, height: 3).offset(y: 7)
+                                    .matchedGeometryEffect(id: "topTabUnderline", in: tabUnderlineNS)
                             }
+                        }
                     }
                 }
+                .animation(.easeInOut(duration: 0.25), value: vm.topTab)
                 Spacer()
                 Button(action: { showSearchSheet = true }) {
                     Image(systemName: "magnifyingglass")
@@ -461,10 +469,10 @@ struct FeedView: View {
                 }
                 .padding()
             } else {
-                VStack(spacing: 12) {
-                    Text("暂无内容").foregroundColor(.gray)
-                    Button("去剧场选一个源") { tabSelection = 1 }.buttonStyle(.bordered)
-                }
+                EmptyStateView(icon: "play.rectangle.on.rectangle",
+                               title: "暂无内容",
+                               subtitle: "选一个源，首页就会刷出短剧",
+                               buttonTitle: "去剧场选一个源") { tabSelection = 1 }
             }
             if vm.isBinge {
                 Button(action: { vm.exitBinge() }) {
@@ -502,7 +510,6 @@ struct FeedCell: View {
     var drama: Drama
     @Binding var showEpisodeSheet: Bool
     @ObservedObject var store = Store.shared
-    @State private var showPaused = false
     /// 正在拖进度条时的目标位置（0...1），松手后调用 player.seek。
     @State private var seekFraction: Double?
     /// 双击快进/快退时闪一下的提示；长按 2 倍速进行中；长按松手后短暂屏蔽随之而来的单击（否则会误暂停）。
@@ -533,13 +540,6 @@ struct FeedCell: View {
             .onTapGesture(count: 1) {
                 if suppressTap { return }
                 player.togglePlay()
-                if !player.isPlaying {
-                    showPaused = true
-                    Task {
-                        try? await Task.sleep(nanoseconds: 800_000_000)
-                        showPaused = false
-                    }
-                }
             }
             .onLongPressGesture(minimumDuration: 0.35, pressing: { pressing in
                 if pressing {
@@ -580,9 +580,21 @@ struct FeedCell: View {
                         .background(Color.black.opacity(0.7)).cornerRadius(8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
-                if showPaused {
-                    Image(systemName: "pause.fill").font(.system(size: 60))
-                        .foregroundColor(.white.opacity(0.8))
+                // 暂停中央图标（1.2.17）：毛玻璃圆底 + 播放三角，暂停淡入、恢复淡出；
+                // 纯 overlay 不挡手势，点任意处仍是原来的暂停/续播。
+                if !player.isPlaying && !player.loading && player.error == nil {
+                    ZStack {
+                        Circle().fill(.ultraThinMaterial)
+                            .frame(width: 92, height: 92)
+                            .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 38))
+                            .foregroundColor(.white)
+                            .offset(x: 3)
+                    }
+                    .shadow(color: Color.black.opacity(0.35), radius: 12, x: 0, y: 4)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
                 // 右侧栏（不编点赞/评论数：PY 数据里没有，绝不造假数字，只带文字标签）
                 HStack {
@@ -792,6 +804,7 @@ struct FeedCell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
             .animation(.easeInOut(duration: 0.25), value: player.loading)
+            .animation(.easeInOut(duration: 0.25), value: player.isPlaying)
         }
         .gesture(
             DragGesture(minimumDistance: 30)
@@ -1014,6 +1027,39 @@ struct EpisodeSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let det = vm.detail, !det.lines.isEmpty {
+                    // 选集面板头（1.2.17）：封面小图 + 剧名 + 共N集 + 已看到第X集。
+                    // X 只认真实播放进度：当前线路里最后一个有进度的集；没看过就不显示，不编。
+                    if det.lines.indices.contains(vm.lineIdx) {
+                        let eps = det.lines[vm.lineIdx].episodes
+                        let watchedMax = eps.filter { Store.shared.progress(for: $0.id) > 0 }
+                            .map { $0.index + 1 }.max() ?? 0
+                        HStack(spacing: 14) {
+                            AsyncImage(url: URL(string: vm.currentDrama?.pic ?? "")) { phase in
+                                if let img = phase.image {
+                                    img.resizable().aspectRatio(contentMode: .fill)
+                                } else {
+                                    Color(white: 0.2)
+                                }
+                            }
+                            .frame(width: 64, height: 90)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(vm.currentDrama?.name ?? "")
+                                    .font(.title3).bold().foregroundColor(.white).lineLimit(2)
+                                Text("选集 · 共 \(eps.count) 集")
+                                    .font(.subheadline).foregroundColor(.gray)
+                                if watchedMax > 0 {
+                                    Text("已看到第 \(watchedMax) 集")
+                                        .font(.subheadline).foregroundColor(Color.chachaTeal)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 14)
+                        .padding(.bottom, 6)
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(det.lines.indices, id: \.self) { li in
@@ -1027,14 +1073,6 @@ struct EpisodeSheet: View {
                     }
                     .padding(.vertical, 8)
                     if det.lines.indices.contains(vm.lineIdx) {
-                        HStack {
-                            Text("选集").font(.headline).foregroundColor(.white)
-                            Spacer()
-                            Text("共 \(det.lines[vm.lineIdx].episodes.count) 集")
-                                .font(.subheadline).foregroundColor(.gray)
-                        }
-                        .padding(.horizontal)
-                        .padding(.top, 4)
                         ScrollView {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 10) {
                                 ForEach(det.lines[vm.lineIdx].episodes) { ep in
@@ -1063,10 +1101,12 @@ struct EpisodeSheet: View {
                             .font(.caption).foregroundColor(.gray).padding(.bottom)
                     }
                 } else {
-                    Text("暂无选集").foregroundColor(.gray)
+                    EmptyStateView(icon: "list.bullet.rectangle",
+                                   title: "暂无选集",
+                                   subtitle: "这部剧暂时没有可选的集数")
                 }
             }
-            .navigationTitle(vm.currentDrama?.name ?? "选集")
+            .navigationTitle("选集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1087,6 +1127,10 @@ struct SearchSheet: View {
     @State private var searching = false
     @State private var status = ""
     @State private var error: String?
+    /// 搜索历史（1.2.17）：本机 UserDefaults 存最近 8 个词，搜索执行时记录；
+    /// 历史为空时胶囊行用当前源的真实分类名兜底，点胶囊走原搜索路径。
+    @State private var history: [String] =
+        UserDefaults.standard.stringArray(forKey: "dramaSearchHistory") ?? []
 
     var body: some View {
         NavigationStack {
@@ -1098,6 +1142,48 @@ struct SearchSheet: View {
                     Button("搜索") { Task { await doSearch() } }
                 }
                 .padding()
+                if wd.trimmingCharacters(in: .whitespaces).isEmpty && !searching {
+                    let words = history.isEmpty
+                        ? Array(vm.classes.map { $0.name }.filter { !$0.isEmpty }.prefix(8))
+                        : history
+                    if !words.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text(history.isEmpty ? "热门分类" : "最近搜过")
+                                    .font(.subheadline).bold().foregroundColor(.white)
+                                Spacer()
+                                if !history.isEmpty {
+                                    Button {
+                                        history = []
+                                        UserDefaults.standard.removeObject(forKey: "dramaSearchHistory")
+                                    } label: {
+                                        Image(systemName: "trash").font(.caption).foregroundColor(.gray)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(words, id: \.self) { w in
+                                        Button(w) {
+                                            wd = w
+                                            Task { await doSearch() }
+                                        }
+                                        .font(.subheadline)
+                                        .foregroundColor(.white.opacity(0.9))
+                                        .padding(.horizontal, 16).padding(.vertical, 8)
+                                        .background(Color.white.opacity(0.08))
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(Color.chachaTeal.opacity(0.45), lineWidth: 1))
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.bottom, 12)
+                    }
+                }
                 if searching {
                     HStack(spacing: 8) {
                         ProgressView()
@@ -1105,8 +1191,16 @@ struct SearchSheet: View {
                     }
                     .padding(.bottom, 8)
                 }
-                if let error = error {
-                    Text(error).foregroundColor(.red).padding()
+                if let error = error, results.isEmpty, !searching {
+                    EmptyStateView(icon: "magnifyingglass",
+                                   title: "没搜到相关短剧",
+                                   subtitle: error,
+                                   buttonTitle: "清空重搜") {
+                        wd = ""
+                        self.error = nil
+                        results = []
+                    }
+                    .padding(.top, 24)
                 }
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
@@ -1123,6 +1217,10 @@ struct SearchSheet: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .dramaPreview(drama: d) {
+                                vm.jumpTo(drama: d, source: d.source, inList: results)
+                                dismiss()
+                            }
                         }
                     }
                     .padding()
@@ -1141,6 +1239,10 @@ struct SearchSheet: View {
     private func doSearch() async {
         let w = wd.trimmingCharacters(in: .whitespaces)
         guard !w.isEmpty else { return }
+        var h = history.filter { $0 != w }
+        h.insert(w, at: 0)
+        history = Array(h.prefix(8))
+        UserDefaults.standard.set(history, forKey: "dramaSearchHistory")
         searching = true
         error = nil
         results = []
@@ -1184,13 +1286,16 @@ struct SearchSheet: View {
 struct FavoritesGrid: View {
     @ObservedObject var store = Store.shared
     var onPick: (FavoriteDrama) -> Void
+    var onBrowse: (() -> Void)? = nil
 
     var body: some View {
         if store.favorites.isEmpty {
-            VStack(spacing: 8) {
-                Text("还没有关注的剧").foregroundColor(.gray)
-                Text("在播放页点头像上的 + 或星星关注").font(.caption).foregroundColor(.gray)
-            }
+            EmptyStateView(icon: "heart",
+                           title: "还没有追的剧",
+                           subtitle: "去首页刷到喜欢的，点追剧就行",
+                           buttonTitle: onBrowse == nil ? nil : "去逛逛",
+                           action: onBrowse)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
@@ -1199,6 +1304,7 @@ struct FavoritesGrid: View {
                             DramaCard(drama: f.toDrama())
                         }
                         .buttonStyle(.plain)
+                        .dramaPreview(drama: f.toDrama()) { onPick(f) }
                     }
                 }
                 .padding()
@@ -1215,10 +1321,13 @@ struct ResumeList: View {
 
     var body: some View {
         if store.resumes.isEmpty {
-            VStack(spacing: 8) {
-                Text("还没有继续观看的记录").foregroundColor(.gray)
-                Text("看满 5 秒的剧会自动出现在这里").font(.caption).foregroundColor(.gray)
+            EmptyStateView(icon: "clock.arrow.circlepath",
+                           title: "还没有继续观看的记录",
+                           subtitle: "看满 5 秒的剧会自动出现在这里",
+                           buttonTitle: "去推荐看看") {
+                withAnimation(.easeInOut(duration: 0.25)) { vm.topTab = .recommend }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVStack(spacing: 12) {
@@ -1309,9 +1418,17 @@ struct CategoryBrowser: View {
                 ProgressView()
                 Spacer()
             } else if let error = error, items.isEmpty {
-                Spacer()
-                Text(error).foregroundColor(.red).padding()
-                Spacer()
+                EmptyStateView(icon: "exclamationmark.triangle",
+                               title: "分类加载失败",
+                               subtitle: error,
+                               buttonTitle: "显示全部") { Task { await pickCat("") } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if items.isEmpty {
+                EmptyStateView(icon: "rectangle.stack",
+                               title: "这个分类暂无内容",
+                               subtitle: "换个分类看看，或回到全部",
+                               buttonTitle: "显示全部") { Task { await pickCat("") } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
@@ -1320,6 +1437,7 @@ struct CategoryBrowser: View {
                                 DramaCard(drama: d)
                             }
                             .buttonStyle(.plain)
+                            .dramaPreview(drama: d) { onPick(d, items) }
                         }
                     }
                     .padding()
@@ -1410,5 +1528,101 @@ struct DramaCard: View {
             Text(drama.name).font(.caption).bold().lineLimit(2).foregroundColor(.white)
         }
         .frame(width: width)
+    }
+}
+
+// MARK: - 空状态（1.2.17）：大图标 + 一句文案 + 可选按钮（按钮只走现成跳转，没有就不显示）。
+
+struct EmptyStateView: View {
+    var icon: String
+    var title: String
+    var subtitle: String
+    var buttonTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle().fill(Color.chachaTeal.opacity(0.14))
+                    .frame(width: 96, height: 96)
+                Image(systemName: icon)
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundColor(Color.chachaTeal)
+            }
+            Text(title).font(.headline).foregroundColor(.white)
+                .multilineTextAlignment(.center)
+            Text(subtitle).font(.subheadline).foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+            if let buttonTitle = buttonTitle, let action = action {
+                Button(buttonTitle) { action() }
+                    .font(.subheadline).bold()
+                    .foregroundColor(Color(red: 0.03, green: 0.13, blue: 0.12))
+                    .padding(.horizontal, 34).padding(.vertical, 12)
+                    .background(Color.chachaTeal)
+                    .clipShape(Capsule())
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+            }
+        }
+        .padding(.horizontal, 32)
+    }
+}
+
+// MARK: - 长按预览（1.2.17）：系统 contextMenu 长按弹出大封面预览，菜单里「立即播放」走原点按路径；
+// 正常点按与滚动不受影响。Drama 数据里没有简介字段，只显示剧名/集数备注/来源，绝不编简介。
+
+struct DramaPreviewView: View {
+    var drama: Drama
+
+    var body: some View {
+        HStack(spacing: 14) {
+            AsyncImage(url: URL(string: drama.pic)) { phase in
+                if let img = phase.image {
+                    img.resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Color(white: 0.2)
+                }
+            }
+            .frame(width: 118, height: 165)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 8) {
+                Text(drama.name).font(.headline).bold()
+                    .foregroundColor(.white).lineLimit(3)
+                if !drama.remarks.isEmpty {
+                    Text(drama.remarks).font(.subheadline)
+                        .foregroundColor(Color.chachaTeal).lineLimit(2)
+                }
+                Text(drama.source.displayName).font(.caption)
+                    .foregroundColor(.gray).lineLimit(1)
+                Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: "play.fill").font(.caption)
+                    Text("立即播放").font(.subheadline).bold()
+                }
+                .foregroundColor(Color(red: 0.03, green: 0.13, blue: 0.12))
+                .padding(.horizontal, 18).padding(.vertical, 9)
+                .background(Color.chachaTeal)
+                .clipShape(Capsule())
+            }
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(width: 320, height: 197)
+        .background(Color(red: 0.09, green: 0.10, blue: 0.12))
+    }
+}
+
+extension View {
+    /// 给剧卡按钮挂长按预览：预览大图 + 菜单「立即播放」（与点按同一动作）。
+    func dramaPreview(drama: Drama, onPlay: @escaping () -> Void) -> some View {
+        contextMenu {
+            Button(action: onPlay) {
+                Label("立即播放", systemImage: "play.fill")
+            }
+        } preview: {
+            DramaPreviewView(drama: drama)
+        }
     }
 }
