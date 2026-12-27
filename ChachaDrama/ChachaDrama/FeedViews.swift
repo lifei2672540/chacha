@@ -134,6 +134,10 @@ final class FeedViewModel: ObservableObject {
                 detail = det
             }
             dramaError = nil
+            // 追剧基线：详情加载成功即记真实集数并清该剧红点（非收藏时内部直接跳过）。
+            if let det = detail, let count = det.lines.first?.episodes.count {
+                Store.shared.noteEpisodeCount(dramaId: d.id, count: count, seen: true)
+            }
             guard let det = detail, !det.lines.isEmpty else {
                 dramaError = "该剧暂无播放线路"
                 return
@@ -584,7 +588,7 @@ struct FeedCell: View {
                 HStack {
                     Spacer()
                     VStack(spacing: 22) {
-                        Button(action: { store.toggleFavorite(drama: drama) }) {
+                        Button(action: { store.toggleFavorite(drama: drama, episodeCount: vm.detail?.lines.first?.episodes.count) }) {
                             ZStack(alignment: .bottom) {
                                 AsyncImage(url: URL(string: drama.pic)) { phase in
                                     if let img = phase.image {
@@ -693,7 +697,7 @@ struct FeedCell: View {
                             .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
-                        Button(action: { store.toggleFavorite(drama: drama) }) {
+                        Button(action: { store.toggleFavorite(drama: drama, episodeCount: vm.detail?.lines.first?.episodes.count) }) {
                             Text(store.isFavorite(drama: drama) ? "已追剧" : "追剧")
                                 .font(.subheadline).bold()
                                 .foregroundColor(Color(red: 0.03, green: 0.13, blue: 0.12))
