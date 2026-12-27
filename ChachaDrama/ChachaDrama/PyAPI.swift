@@ -63,6 +63,8 @@ struct FavoriteDrama: Identifiable, Codable, Hashable {
     var sourceApi: String
     var sourceName: String
     var sourceExt: String
+    /// 追剧更新基线：上次确认时的第一线路集数（1.2.16）。可选字段，旧收藏无此键也能解码。
+    var lastKnownEpisodeCount: Int? = nil
     func toDrama() -> Drama {
         Drama(vodId: vodId, name: name, pic: pic, remarks: "",
               source: PySource(name: sourceName, api: sourceApi, ext: sourceExt))
@@ -280,6 +282,10 @@ struct ResumeItem: Identifiable, Codable, Hashable {
 final class Store: ObservableObject {
     static let shared = Store()
     @Published private(set) var favorites: [FavoriteDrama] = []
+    /// 本轮检查确认有新集的收藏 id（只存内存，重启后重新检查；不落盘避免旧红点误报）。
+    @Published private(set) var updatedFavoriteIds: Set<String> = []
+    private var lastUpdateCheckAt: Date?
+    private var updateCheckRunning = false
     @Published private(set) var liked: Set<String> = []
     @Published private(set) var resumes: [ResumeItem] = []
     private var progress: [String: Double] = [:]
@@ -335,15 +341,65 @@ final class Store: ObservableObject {
     func isFavorite(drama: Drama) -> Bool {
         favorites.contains { $0.id == drama.id }
     }
-    func toggleFavorite(drama: Drama) {
+    func toggleFavorite(drama: Drama, episodeCount: Int? = nil) {
         if let i = favorites.firstIndex(where: { $0.id == drama.id }) {
+            updatedFavoriteIds.remove(drama.id)
             favorites.remove(at: i)
         } else {
+            let base = (episodeCount != nil && episodeCount! > 0) ? episodeCount : nil
             favorites.append(FavoriteDrama(id: drama.id, vodId: drama.vodId, name: drama.name,
                                            pic: drama.pic, sourceApi: drama.source.api,
-                                           sourceName: drama.source.name, sourceExt: drama.source.ext))
+                                           sourceName: drama.source.name, sourceExt: drama.source.ext,
+                                           lastKnownEpisodeCount: base))
         }
         saveFavorites()
+    }
+
+    /// 有新集的追剧部数（底栏红点 / 我的页提示用）。
+    var updatedFavoriteCount: Int { updatedFavoriteIds.count }
+
+    /// 记一次真实集数（第一线路 episodes.count，与信息卡「更新至N集」同口径）。
+    /// seen=true（用户已点进该剧、详情加载成功）或尚无基线：写入基线并清红点，不报新集。
+    /// seen=false（后台检查）：集数大于基线才标新集，基线不动；不大于则清标记。
+    func noteEpisodeCount(dramaId: String, count: Int, seen: Bool) {
+        guard count > 0, let i = favorites.firstIndex(where: { $0.id == dramaId }) else { return }
+        let base = favorites[i].lastKnownEpisodeCount
+        if seen || base == nil {
+            if base != count {
+                favorites[i].lastKnownEpisodeCount = count
+                saveFavorites()
+            }
+            updatedFavoriteIds.remove(dramaId)
+        } else if count > base! {
+            updatedFavoriteIds.insert(dramaId)
+        } else {
+            updatedFavoriteIds.remove(dramaId)
+        }
+    }
+
+    /// 追剧更新检查：串行逐个拉收藏详情比对集数。失败静默跳过，不改基线不清收藏。
+    /// 限频：同一会话至少间隔 30 分钟一轮；不阻塞 UI、不影响播放。
+    func checkFavoriteUpdates() async {
+        if updateCheckRunning { return }
+        if let last = lastUpdateCheckAt, Date().timeIntervalSince(last) < 1800 { return }
+        guard !favorites.isEmpty else { return }
+        updateCheckRunning = true
+        lastUpdateCheckAt = Date()
+        defer { updateCheckRunning = false }
+        // 让首页首屏先加载完再查，避免和播放抢 PY 桥。
+        try? await Task.sleep(nanoseconds: 10_000_000_000)
+        let snapshot = favorites
+        for fav in snapshot {
+            let drama = fav.toDrama()
+            do {
+                let det = try await PyAPI.detail(source: drama.source, drama: drama)
+                if let count = det.lines.first?.episodes.count, count > 0 {
+                    noteEpisodeCount(dramaId: fav.id, count: count, seen: false)
+                }
+            } catch {
+                continue
+            }
+        }
     }
     private func saveFavorites() {
         if let d = try? JSONEncoder().encode(favorites) {

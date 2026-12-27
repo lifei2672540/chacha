@@ -34,6 +34,17 @@ struct SettingsView: View {
                     }
                     Spacer()
                 }
+                if store.updatedFavoriteCount > 0 {
+                    HStack(spacing: 8) {
+                        Circle().fill(Color(red: 1, green: 0.18, blue: 0.33)).frame(width: 9, height: 9)
+                        Text("\(store.updatedFavoriteCount) 部追剧有新集，去首页「关注」里看")
+                            .font(.subheadline).foregroundColor(.white)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                }
                 HStack(spacing: 12) {
                     statCard(value: store.favorites.count, label: "追剧")
                     statCard(value: LocalPy.localSources().count, label: "导入源")
@@ -201,7 +212,7 @@ struct SettingsView: View {
                 .padding(14)
                 .background(Color.white.opacity(0.06))
                 .clipShape(RoundedRectangle(cornerRadius: 16))
-                Text("茶茶短剧 1.2.15（原生版）")
+                Text("茶茶短剧 1.2.16（原生版）")
                     .font(.caption).foregroundColor(.gray)
                 Text("说明：本版接订阅里的 PY 源与 CMS 源（也可单独导入本地 py 源），另接家里 Telegram 采集端（首页 TG 档位：剧聚合、收藏、继续观看、频道管理、缺集补全、扫码登录）；要 Crypto/lxml 的源能不能跑，看上面自检里 Crypto.Cipher.AES / lxml.etree 两行（自签下扩展模块要转成框架才能加载）。")
                     .font(.caption).foregroundColor(.gray)
@@ -214,6 +225,7 @@ struct SettingsView: View {
                                         Color(red: 0.03, green: 0.04, blue: 0.05)],
                                startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .navigationTitle("我的")
+        .task { await Store.shared.checkFavoriteUpdates() }
     }
 
     private func sectionTitle(_ title: String, icon: String) -> some View {

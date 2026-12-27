@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct ChachaDramaApp: App {
     @StateObject private var feedVM = FeedViewModel()
+    @ObservedObject private var store = Store.shared
     @State private var tabSelection = 0
     /// PY 源分享导入的结果弹窗（1.2.9）：非空就弹，关掉清回 nil。
     @State private var pyImportMessage: String?
@@ -34,6 +35,7 @@ struct ChachaDramaApp: App {
                 }
             }
             .background(Color.black)
+            .task { await Store.shared.checkFavoriteUpdates() }
             .tint(Color.chachaTeal)
             .preferredColorScheme(.dark)
             .alert("导入 PY 源", isPresented: Binding(
@@ -80,6 +82,17 @@ struct ChachaDramaApp: App {
             ForEach(0..<3, id: \.self) { idx in
                 Button(action: { tabSelection = idx }) {
                     Text(["首页", "剧场", "我的"][idx])
+                        .overlay(alignment: .topTrailing) {
+                            if idx == 2 && store.updatedFavoriteCount > 0 {
+                                Text("\(store.updatedFavoriteCount)")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Color(red: 1, green: 0.18, blue: 0.33))
+                                    .clipShape(Capsule())
+                                    .offset(x: 18, y: -8)
+                            }
+                        }
                         .font(.subheadline)
                         .bold(tabSelection == idx)
                         .foregroundColor(tabSelection == idx ? Color(red: 0.03, green: 0.13, blue: 0.12) : .white.opacity(0.85))
