@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import SwiftUI
 import UIKit
 
@@ -25,8 +26,17 @@ struct PlayerLayerView: UIViewRepresentable {
             super.layoutSubviews()
             playerLayer.frame = bounds
         }
-        func setPlayer(_ p: AVPlayer?) { playerLayer.player = p }
+        func setPlayer(_ p: AVPlayer?) {
+            playerLayer.player = p
+            if p != nil { PiPManager.shared.register(layer: playerLayer) }
+        }
         func setGravity(_ g: AVLayerVideoGravity) { playerLayer.videoGravity = g }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // 全屏页退出后它的层离开窗口，画中画自动回退到首页那层。
+            if window == nil { PiPManager.shared.unregister(layer: playerLayer) }
+            else if playerLayer.player != nil { PiPManager.shared.register(layer: playerLayer) }
+        }
     }
 }
 
@@ -49,6 +59,52 @@ enum ScreenRotation {
     private static func rotateLegacy(to orientation: UIInterfaceOrientation) {
         UIDevice.current.setValue(orientation.rawValue, forKey: "orientation")
         UIViewController.attemptRotationToDeviceOrientation()
+    }
+}
+
+/// 画中画（1.2.19）：接现有自定义 AVPlayerLayer。维护一叠弱引用层，
+/// 永远用最上面还挂在窗口里的那层建控制器；支持切后台自动小窗（canStart...AutomaticallyFromInline）。
+/// 需 Info.plist 后台模式 audio（project.yml 已开）。
+@MainActor
+final class PiPManager: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
+    static let shared = PiPManager()
+    @Published private(set) var isSupported = AVPictureInPictureController.isPictureInPictureSupported()
+    private var layers: [WeakLayer] = []
+    private var controller: AVPictureInPictureController?
+    private weak var controllerLayer: AVPlayerLayer?
+
+    private final class WeakLayer { weak var layer: AVPlayerLayer?; init(_ l: AVPlayerLayer) { layer = l } }
+
+    func register(layer: AVPlayerLayer) {
+        layers.removeAll { $0.layer == nil || $0.layer === layer }
+        layers.append(WeakLayer(layer))
+        refreshController()
+    }
+    func unregister(layer: AVPlayerLayer) {
+        layers.removeAll { $0.layer == nil || $0.layer === layer }
+        refreshController()
+    }
+    private func topLayer() -> AVPlayerLayer? {
+        layers.last(where: { $0.layer?.superlayer != nil && $0.layer?.player != nil })?.layer
+    }
+    private func refreshController() {
+        guard isSupported, let layer = topLayer() else { return }
+        if controllerLayer === layer, controller != nil { return }
+        controller = AVPictureInPictureController(playerLayer: layer)
+        controller?.delegate = self
+        if #available(iOS 14.2, *) {
+            controller?.canStartPictureInPictureAutomaticallyFromInline = true
+        }
+        controllerLayer = layer
+    }
+    func start() {
+        refreshController()
+        guard let c = controller, c.isPictureInPicturePossible else { return }
+        c.startPictureInPicture()
+    }
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                                restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(true)
     }
 }
 
@@ -81,6 +137,17 @@ final class FeedPlayerModel: ObservableObject {
     private var curLineIdx = 0
     private var curEpisode: DramaEpisode?
     private var savedRate: Float = 1
+    /// 用户选的倍速（1.2.19）：UserDefaults 记住，切集/切剧保持；长按 2 倍速松手恢复到它。
+    @Published var playbackRate: Float = {
+        let r = UserDefaults.standard.float(forKey: "dramaPlaybackRate")
+        return r > 0 ? r : 1
+    }() {
+        didSet { UserDefaults.standard.set(playbackRate, forKey: "dramaPlaybackRate") }
+    }
+    func setRate(_ r: Float) {
+        playbackRate = r
+        if let p = player, p.rate > 0 { p.rate = r }
+    }
     private var ready = false
 
     func load(drama: Drama, lines: [DramaLine], lineIdx: Int, episode: DramaEpisode, source: PySource, resumeFrom: Double) {
@@ -129,6 +196,9 @@ final class FeedPlayerModel: ObservableObject {
     }
 
     private func buildItem(url: URL, headers: [String: String], resumeFrom: Double) {
+        // 后台/画中画续播需要 playback 音频会话（静音键下也有声，视频 App 常规做法）。
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
         let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let it = AVPlayerItem(asset: asset)
         item = it
@@ -172,6 +242,7 @@ final class FeedPlayerModel: ObservableObject {
                 player?.seek(to: CMTime(seconds: resumeFrom, preferredTimescale: 600))
             }
             player?.play()
+            player?.rate = playbackRate
             isPlaying = true
         case .failed:
             loading = false
@@ -195,7 +266,7 @@ final class FeedPlayerModel: ObservableObject {
             lastSave = Date()
             Store.shared.saveProgress(epId: curEpId, time: cur)
             if let d = curDrama, let e = curEpisode {
-                Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: cur)
+                Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: cur, duration: duration)
             }
         }
     }
@@ -213,7 +284,7 @@ final class FeedPlayerModel: ObservableObject {
                toleranceBefore: .zero, toleranceAfter: .zero)
         Store.shared.saveProgress(epId: curEpId, time: t)
         if let d = curDrama, let e = curEpisode {
-            Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: t)
+            Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: t, duration: duration)
         }
     }
 
@@ -229,7 +300,7 @@ final class FeedPlayerModel: ObservableObject {
                toleranceBefore: .zero, toleranceAfter: .zero)
         Store.shared.saveProgress(epId: curEpId, time: t)
         if let d = curDrama, let e = curEpisode {
-            Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: t)
+            Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: t, duration: duration)
         }
     }
 
@@ -242,7 +313,8 @@ final class FeedPlayerModel: ObservableObject {
     }
     func stopFastForward() {
         guard let p = player else { return }
-        p.rate = savedRate
+        // 原来在播就恢复到用户选的倍速；原来暂停就回到暂停。
+        p.rate = savedRate > 0 ? playbackRate : 0
         isPlaying = savedRate > 0
     }
 
@@ -258,6 +330,7 @@ final class FeedPlayerModel: ObservableObject {
             isPlaying = false
         } else {
             p.play()
+            p.rate = playbackRate
             isPlaying = true
         }
     }
@@ -280,7 +353,7 @@ final class FeedPlayerModel: ObservableObject {
         if !curEpId.isEmpty, let cur = player?.currentTime().seconds, cur > 0 {
             Store.shared.saveProgress(epId: curEpId, time: cur)
             if let d = curDrama, let e = curEpisode {
-                Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: cur)
+                Store.shared.saveResume(drama: d, lineIdx: curLineIdx, episode: e, time: cur, duration: duration)
             }
         }
         player?.pause()

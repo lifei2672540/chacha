@@ -4,7 +4,13 @@ import SwiftUI
 struct SettingsView: View {
     /// 是否正显示在底栏「我的」页（三页常驻只切显隐，靠它触发统计数字滚动）。
     var isActive: Bool = false
+    /// 新集直达（1.2.19）要跳回首页播新集，所以把 feedVM 和底栏选择传进来。
+    @ObservedObject var vm: FeedViewModel
+    @Binding var tabSelection: Int
     @ObservedObject var store = Store.shared
+    @ObservedObject var downloads = DownloadManager.shared
+    @State private var showUpdatedList = false
+    @State private var showDownloads = false
     @State private var subURLs = Store.shared.subURLs
     @State private var activeURL = Store.shared.subURL
     @State private var newURLText = ""
@@ -37,21 +43,52 @@ struct SettingsView: View {
                     Spacer()
                 }
                 if store.updatedFavoriteCount > 0 {
-                    HStack(spacing: 8) {
-                        Circle().fill(Color(red: 1, green: 0.18, blue: 0.33)).frame(width: 9, height: 9)
-                        Text("\(store.updatedFavoriteCount) 部追剧有新集，去首页「关注」里看")
-                            .font(.subheadline).foregroundColor(.white)
-                        Spacer()
+                    Button { showUpdatedList = true } label: {
+                        HStack(spacing: 8) {
+                            Circle().fill(Color(red: 1, green: 0.18, blue: 0.33)).frame(width: 9, height: 9)
+                            Text("\(store.updatedFavoriteCount) 部追剧有新集，点这里直达")
+                                .font(.subheadline).foregroundColor(.white)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption).foregroundColor(.gray)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 12)
-                    .background(Color.white.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .buttonStyle(.plain)
+                    .sheet(isPresented: $showUpdatedList) {
+                        UpdatedFavoritesView(vm: vm, tabSelection: $tabSelection)
+                    }
                 }
                 HStack(spacing: 12) {
                     AnimatedStatCard(value: store.favorites.count, label: "追剧", isActive: isActive)
                     AnimatedStatCard(value: LocalPy.localSources().count, label: "导入源", isActive: isActive)
                     AnimatedStatCard(value: store.resumes.count, label: "最近观看", isActive: isActive)
                 }
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("离线下载", icon: "arrow.down.circle.fill")
+                    Button {
+                        showDownloads = true
+                    } label: {
+                        HStack {
+                            Text(downloads.items.isEmpty
+                                 ? "还没有下载的集"
+                                 : "已下载 \(downloads.items.count) 集 · \(DownloadManager.formatBytes(downloads.totalBytes()))")
+                                .font(.subheadline).foregroundColor(.white)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundColor(.gray)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    Text("在选集页长按集数或点「下载当前集」；下好后没网也能看，左滑可删。")
+                        .font(.caption).foregroundColor(.gray)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .sheet(isPresented: $showDownloads) { DownloadsView() }
                 VStack(alignment: .leading, spacing: 8) {
                     sectionTitle("订阅接口", icon: "antenna.radiowaves.left.and.right")
                     ForEach(subURLs, id: \.self) { url in
@@ -214,7 +251,7 @@ struct SettingsView: View {
                 .padding(14)
                 .background(Color.white.opacity(0.06))
                 .clipShape(RoundedRectangle(cornerRadius: 16))
-                Text("茶茶短剧 1.2.18（原生版）")
+                Text("茶茶短剧 1.2.19（原生版）")
                     .font(.caption).foregroundColor(.gray)
                 Text("说明：本版接订阅里的 PY 源与 CMS 源（也可单独导入本地 py 源），另接家里 Telegram 采集端（首页 TG 档位：剧聚合、收藏、继续观看、频道管理、缺集补全、扫码登录）；要 Crypto/lxml 的源能不能跑，看上面自检里 Crypto.Cipher.AES / lxml.etree 两行（自签下扩展模块要转成框架才能加载）。")
                     .font(.caption).foregroundColor(.gray)
@@ -366,6 +403,75 @@ struct AnimatedStatCard: View {
         displayed = 0
         DispatchQueue.main.async {
             withAnimation(.easeOut(duration: 0.6)) { displayed = value }
+        }
+    }
+}
+
+
+// MARK: - 新集直达列表（1.2.19）：列出本轮检查确认有新集的追剧，点一部跳到第一集新集。
+
+struct UpdatedFavoritesView: View {
+    @ObservedObject var vm: FeedViewModel
+    @Binding var tabSelection: Int
+    @ObservedObject var store = Store.shared
+    @Environment(\.dismiss) var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                let list = store.favorites.filter { store.updatedFavoriteIds.contains($0.id) }
+                if list.isEmpty {
+                    EmptyStateView(icon: "checkmark.circle",
+                                   title: "没有新集了",
+                                   subtitle: "追的剧都看到最新了")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(list) { fav in
+                        Button {
+                            dismiss()
+                            tabSelection = 0
+                            vm.jumpToUpdated(fav)
+                        } label: {
+                            HStack(spacing: 12) {
+                                AsyncImage(url: URL(string: fav.pic)) { phase in
+                                    if let img = phase.image {
+                                        img.resizable().aspectRatio(contentMode: .fill)
+                                    } else {
+                                        Color(white: 0.2)
+                                    }
+                                }
+                                .frame(width: 48, height: 67)
+                                .clipped()
+                                .cornerRadius(6)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(fav.name).font(.subheadline).bold()
+                                        .foregroundColor(.white).lineLimit(1)
+                                    if let n = store.updatedEpisodeCounts[fav.id], n > 0 {
+                                        Text("新增 \(n) 集，点开从新集看起")
+                                            .font(.caption).foregroundColor(Color.chachaTeal)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "play.circle")
+                                    .font(.title2).foregroundColor(Color.chachaTeal)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.white.opacity(0.05))
+                    }
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .background(LinearGradient(colors: [Color(red: 0.02, green: 0.13, blue: 0.13),
+                                            Color(red: 0.03, green: 0.04, blue: 0.05)],
+                                       startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+            .navigationTitle("追剧新集")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
         }
     }
 }
