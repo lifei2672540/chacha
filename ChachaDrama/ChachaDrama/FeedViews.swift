@@ -1022,6 +1022,27 @@ struct LoadingCoverView: View {
 struct EpisodeSheet: View {
     @ObservedObject var vm: FeedViewModel
     @Environment(\.dismiss) var dismiss
+    /// 剧情介绍展开状态（1.2.18）：默认 3 行，点「展开」看全文。
+    @State private var introExpanded = false
+
+    /// 清理介绍文本：去 HTML 标签、常见实体、多余空白；空则返回空串（整区不显示）。
+    private func cleanedIntro(_ raw: String) -> String {
+        var s = raw
+        s = s.replacingOccurrences(of: "<br\\s*/?>", with: "\n",
+                                   options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: "</p>", with: "\n",
+                                   options: [.caseInsensitive])
+        s = s.replacingOccurrences(of: "<[^>]+>", with: "",
+                                   options: [.regularExpression])
+        let entities = ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">",
+                        "&quot;": "\"", "&#39;": "'", "&apos;": "'"]
+        for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
+        let lines = s.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return lines.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         NavigationStack {
@@ -1060,6 +1081,30 @@ struct EpisodeSheet: View {
                         .padding(.top, 14)
                         .padding(.bottom, 6)
                     }
+                    // 介绍 + 线路 + 集数网格同在一个滚动区（1.2.18），介绍展开不挤压网格。
+                    ScrollView {
+                    // 剧情介绍（1.2.18）：用已加载 detail.content，不新发请求；为空整区不显示。
+                    let intro = cleanedIntro(det.content)
+                    if !intro.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(intro)
+                                .font(.subheadline)
+                                .foregroundColor(Color.white.opacity(0.75))
+                                .lineLimit(introExpanded ? nil : 3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if intro.count > 90 {
+                                Button(introExpanded ? "收起" : "展开") {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        introExpanded.toggle()
+                                    }
+                                }
+                                .font(.subheadline)
+                                .foregroundColor(Color.chachaTeal)
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(det.lines.indices, id: \.self) { li in
@@ -1073,8 +1118,7 @@ struct EpisodeSheet: View {
                     }
                     .padding(.vertical, 8)
                     if det.lines.indices.contains(vm.lineIdx) {
-                        ScrollView {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 10) {
                                 ForEach(det.lines[vm.lineIdx].episodes) { ep in
                                     let isCurrent = vm.epIdx == ep.index
                                     let isWatched = Store.shared.progress(for: ep.id) > 0
