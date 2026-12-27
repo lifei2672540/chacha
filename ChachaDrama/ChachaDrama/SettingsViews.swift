@@ -2,6 +2,8 @@ import SwiftUI
 
 /// 我的：订阅地址、内嵌 Python 版本、PY 自检、本地报错日志。
 struct SettingsView: View {
+    /// 是否正显示在底栏「我的」页（三页常驻只切显隐，靠它触发统计数字滚动）。
+    var isActive: Bool = false
     @ObservedObject var store = Store.shared
     @State private var subURLs = Store.shared.subURLs
     @State private var activeURL = Store.shared.subURL
@@ -46,9 +48,9 @@ struct SettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                 }
                 HStack(spacing: 12) {
-                    statCard(value: store.favorites.count, label: "追剧")
-                    statCard(value: LocalPy.localSources().count, label: "导入源")
-                    statCard(value: store.resumes.count, label: "最近观看")
+                    AnimatedStatCard(value: store.favorites.count, label: "追剧", isActive: isActive)
+                    AnimatedStatCard(value: LocalPy.localSources().count, label: "导入源", isActive: isActive)
+                    AnimatedStatCard(value: store.resumes.count, label: "最近观看", isActive: isActive)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     sectionTitle("订阅接口", icon: "antenna.radiowaves.left.and.right")
@@ -212,7 +214,7 @@ struct SettingsView: View {
                 .padding(14)
                 .background(Color.white.opacity(0.06))
                 .clipShape(RoundedRectangle(cornerRadius: 16))
-                Text("茶茶短剧 1.2.16（原生版）")
+                Text("茶茶短剧 1.2.17（原生版）")
                     .font(.caption).foregroundColor(.gray)
                 Text("说明：本版接订阅里的 PY 源与 CMS 源（也可单独导入本地 py 源），另接家里 Telegram 采集端（首页 TG 档位：剧聚合、收藏、继续观看、频道管理、缺集补全、扫码登录）；要 Crypto/lxml 的源能不能跑，看上面自检里 Crypto.Cipher.AES / lxml.etree 两行（自签下扩展模块要转成框架才能加载）。")
                     .font(.caption).foregroundColor(.gray)
@@ -238,17 +240,6 @@ struct SettingsView: View {
                 .clipShape(Circle())
             Text(title).font(.headline).foregroundColor(.white)
         }
-    }
-
-    private func statCard(value: Int, label: String) -> some View {
-        VStack(spacing: 4) {
-            Text("\(value)").font(.title).bold().foregroundColor(Color.chachaTeal)
-            Text(label).font(.caption).foregroundColor(.gray)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(Color.white.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
     private func syncSubURLs() {
@@ -337,5 +328,44 @@ struct SettingsView: View {
             lines.append("订阅加载失败：\(firstLine("\(error)"))")
         }
         selfTestResult = lines.joined(separator: "\n")
+    }
+}
+
+/// 统计卡（1.2.17）：切到「我的」页时数字从 0 滚到真实值（约 0.6 秒），真值不变。
+struct AnimatedStatCard: View {
+    var value: Int
+    var label: String
+    var isActive: Bool
+    @State private var displayed = 0
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text("\(displayed)").font(.title).bold().foregroundColor(Color.chachaTeal)
+                .contentTransition(.numericText())
+                .animation(.easeOut(duration: 0.6), value: displayed)
+            Text(label).font(.caption).foregroundColor(.gray)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .background(Color.white.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .onAppear { if isActive { roll() } }
+        .onChange(of: isActive) { active in
+            if active { roll() }
+        }
+        .onChange(of: value) { newValue in
+            if isActive {
+                withAnimation(.easeOut(duration: 0.6)) { displayed = newValue }
+            } else {
+                displayed = newValue
+            }
+        }
+    }
+
+    private func roll() {
+        displayed = 0
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.6)) { displayed = value }
+        }
     }
 }

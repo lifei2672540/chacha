@@ -25,7 +25,7 @@ struct ChachaDramaApp: App {
                     TheaterView(vm: feedVM, tabSelection: $tabSelection)
                         .opacity(tabSelection == 1 ? 1 : 0)
                         .allowsHitTesting(tabSelection == 1)
-                    SettingsView()
+                    SettingsView(isActive: tabSelection == 2)
                         .opacity(tabSelection == 2 ? 1 : 0)
                         .allowsHitTesting(tabSelection == 2)
                 }
