@@ -19,6 +19,46 @@ struct TheaterView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !sources.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(sources) { s in
+                                Button {
+                                    selSource = s
+                                    Task { await loadTheaterHome() }
+                                } label: {
+                                    Text(s.displayName)
+                                        .font(.subheadline)
+                                        .bold(selSource?.id == s.id)
+                                        .foregroundColor(selSource?.id == s.id
+                                            ? Color(red: 0.03, green: 0.13, blue: 0.12)
+                                            : .white.opacity(0.85))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 16).padding(.vertical, 9)
+                                        .background(selSource?.id == s.id
+                                            ? Color.chachaTeal : Color.white.opacity(0.12))
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(
+                                            Color.white.opacity(selSource?.id == s.id ? 0 : 0.18),
+                                            lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                                .id(s.id)
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 10)
+                    }
+                    .onChange(of: selSource?.id) { newId in
+                        if let newId = newId {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(newId, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
             HStack {
                 TextField("本站搜索", text: $searchText)
                     .textFieldStyle(.roundedBorder)
@@ -104,6 +144,10 @@ struct TheaterView: View {
             Text("PY 源跑在本机内嵌 Python 上（纯 Python 子集）；CMS 源直接拉站；要 Crypto/lxml 的源会显示原因，不闪退。")
                 .font(.caption2).foregroundColor(.gray).padding()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [Color(red: 0.02, green: 0.13, blue: 0.13),
+                                        Color(red: 0.03, green: 0.04, blue: 0.05)],
+                               startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .navigationTitle("剧场")
         .sheet(isPresented: $showSourceSheet) {
             SourcePickerSheet(sources: sources, selSource: selSource) { s in
