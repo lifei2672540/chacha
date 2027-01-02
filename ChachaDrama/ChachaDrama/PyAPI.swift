@@ -226,7 +226,7 @@ enum PyAPI {
             lines.append(DramaLine(label: from, episodes: eps))
         }
         return DramaDetail(drama: drama,
-                           content: v["vod_content"] as? String ?? "",
+                           content: ["vod_content", "vod_blurb", "content", "vod_desc", "desc", "intro"].compactMap { v[$0] as? String }.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? "",
                            remarks: v["vod_remarks"] as? String ?? "",
                            lines: lines)
     }

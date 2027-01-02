@@ -763,7 +763,7 @@ struct FeedCell: View {
                     .padding(.top, 3)
                 }
                 .padding(16)
-                .frame(maxWidth: geo.size.width * 0.74, alignment: .leading)
+                .frame(maxWidth: feedColumnWidth(geo.size) * 0.74, alignment: .leading)
                 .background {
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial)
@@ -873,9 +873,11 @@ struct FeedCell: View {
         }
     }
 
-    /// iPad / 横屏宽屏：竖屏视频居中成一列（9:16），两侧黑边，按钮和信息都在列内。
+    /// iPad / 横屏宽屏（1.2.20）：列宽放宽到 min(屏宽, 900) 居中，视频尽量大，
+    /// 不再按 9:16 窄列（横屏视频在窄列里太小、上下大黑边）；合集共用本列宽，一并放宽。
+    /// 手机（宽<=700）仍是全宽，行为不变。
     private func feedColumnWidth(_ size: CGSize) -> CGFloat {
-        size.width > 700 ? min(size.width, size.height * 9.0 / 16.0) : size.width
+        size.width > 700 ? min(size.width, 900) : size.width
     }
 
     private func formatTime(_ s: Double) -> String {
@@ -1373,8 +1375,10 @@ struct SearchSheet: View {
                     }
                     .padding(.top, 24)
                 }
+                // iPad 大屏（1.2.20）：宽>700 海报格子放大到 140，手机宽<=700 仍 105 不变。
+                GeometryReader { geo in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: geo.size.width > 700 ? 140 : 105), spacing: 12)], spacing: 16) {
                         ForEach(results) { d in
                             Button {
                                 // 结果来自哪个源就用哪个源播，别用当前源去播别的源的剧。
@@ -1395,6 +1399,7 @@ struct SearchSheet: View {
                         }
                     }
                     .padding()
+                }
                 }
             }
             .navigationTitle("搜索")
@@ -1468,8 +1473,10 @@ struct FavoritesGrid: View {
                            action: onBrowse)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            // iPad 大屏（1.2.20）：宽>700 海报格子放大到 140，手机宽<=700 仍 105 不变。
+            GeometryReader { geo in
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: geo.size.width > 700 ? 140 : 105), spacing: 12)], spacing: 16) {
                     ForEach(store.favorites) { f in
                         Button { onPick(f) } label: {
                             DramaCard(drama: f.toDrama())
@@ -1479,6 +1486,7 @@ struct FavoritesGrid: View {
                     }
                 }
                 .padding()
+            }
             }
         }
     }
@@ -1601,8 +1609,10 @@ struct CategoryBrowser: View {
                                buttonTitle: "显示全部") { Task { await pickCat("") } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                // iPad 大屏（1.2.20）：宽>700 海报格子放大到 140，手机宽<=700 仍 105 不变。
+                GeometryReader { geo in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: geo.size.width > 700 ? 140 : 105), spacing: 12)], spacing: 16) {
                         ForEach(items) { d in
                             Button { onPick(d, items) } label: {
                                 DramaCard(drama: d)
@@ -1617,6 +1627,7 @@ struct CategoryBrowser: View {
                             .buttonStyle(.bordered)
                             .padding(.bottom)
                     }
+                }
                 }
             }
             if let error = error, !items.isEmpty {
