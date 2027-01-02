@@ -126,8 +126,10 @@ struct TheaterView: View {
                                buttonTitle: "回本站首页") { Task { await loadTheaterHome() } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                // iPad 大屏（1.2.20）：宽>700 海报格子放大到 140，手机宽<=700 仍 105 不变。
+                GeometryReader { geo in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 14)], spacing: 18) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: geo.size.width > 700 ? 140 : 105), spacing: 14)], spacing: 18) {
                         ForEach(items) { d in
                             Button {
                                 vm.jumpTo(drama: d, source: d.source, inList: items)
@@ -148,6 +150,7 @@ struct TheaterView: View {
                             .buttonStyle(.bordered)
                             .padding(.bottom)
                     }
+                }
                 }
             }
             if let error = error, !items.isEmpty {

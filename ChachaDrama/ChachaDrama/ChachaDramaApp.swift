@@ -123,6 +123,9 @@ struct ChachaDramaApp: App {
         .background(Color(white: 0.07).opacity(0.92))
         .clipShape(Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        // iPad 大屏（1.2.20）：底栏限宽 560 居中，不再全宽拉伸；手机宽<560 不变。
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 8)
         .padding(.top, 6)
         .padding(.bottom, 4)
